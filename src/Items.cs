@@ -1,0 +1,279 @@
+﻿using System;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+
+namespace DeskGrid {
+partial class GroupView {
+    void Cover(){
+        var s=app.S;
+        string label=s.RevealMode==0?"点击查看":s.RevealMode==1?"悬停查看":"私密分组";
+        var title=UI.Text(s.HideTitle?label:tab.Name,13,dim,true);
+        var head=UI.Dock(UI.Glyph("\uE72E",14,dim).Margin(12,0,9),title,UI.Icon("\uE713","隐私设置",()=>app.Show(3),dim)).Margin(0,0,6);head.Height=38;
+        var masked=new WrapPanel{Margin=new Thickness(7,4,7,5),ClipToBounds=true};
+        Child=UI.Column(head,masked);Cursor=Cursors.Hand;
+        MouseLeftButtonDown+=delegate(object o,MouseButtonEventArgs e){if(!e.Handled){e.Handled=true;board.Reveal();}};
+        MouseRightButtonUp+=delegate(object o,MouseButtonEventArgs e){
+            e.Handled=true;if(NativeClick){board.NativeDesktop();return;}
+            var m=UI.Menu();
+            UI.Item(m,"此分组单独遮罩",delegate{b.Private=!b.Private;app.Changed();},b.Private);
+            UI.Item(m,"全局隐私模式",app.Privacy,s.Private);UI.Item(m,"打开设置",()=>app.Show(3));m.IsOpen=true;
+        };
+        if(s.RevealMode==1){
+            var timer=UI.Timer(240,delegate{});
+            timer.Tick+=delegate{timer.Stop();if(IsMouseOver&&IsLoaded){board.RevealOne=b.Id;board.Render();}};
+            MouseEnter+=delegate{timer.Again();};MouseLeave+=delegate{timer.Stop();};Unloaded+=delegate{timer.Stop();};
+        }
+        if(Folded)return;
+        Action<List<Entry>> populate=delegate(List<Entry> entries){
+            int columns=Math.Max(1,(int)Math.Floor((b.W-34)/Math.Max(74,b.Size+37)));
+            foreach(var e in entries.Take(columns*Math.Max(1,(int)((b.H-30)/(b.Size+48))))){
+                var slot=new Grid{Width=b.Size,Height=b.Size};
+                if(s.HidePicture)slot.Children.Add(new Border{CornerRadius=new CornerRadius(9),Background=UI.Paint(dim,.25),Child=UI.Glyph("\uE72E",15,dim)});
+                else{var im=new Image();slot.Children.Add(im);app.Icons.Get(e,src=>im.Source=src);}
+                var line=new Border{Width=50,Height=7,CornerRadius=new CornerRadius(4),Background=UI.Paint(dim,.36)};
+                var text=UI.Text(s.HideName?"":e.Title,12,color);text.TextAlignment=TextAlignment.Center;
+                var p=UI.Stack(slot,s.HideName?(UIElement)line.Margin(0,9):text.Margin(0,6));p.Width=Math.Floor((b.W-34)/columns);p.Height=b.Size+48;
+                masked.Children.Add(p);
+            }
+        };
+        List<Entry> inline;
+        if(!Portal&&app.Bins.TryGetValue(tab.Id,out inline))populate(inline);
+        if(Portal) {
+            string dir=Folder;
+            Task.Run(delegate{try{return Entry.Read(dir).Take(100).ToList();}catch{return new List<Entry>();}})
+                .ContinueWith(t=>UI.Later(delegate{if(IsLoaded)populate(t.Result);}));
+        }
+    }
+    Border Tile(Entry entry){
+        double size=b.List?Math.Min(b.Size,28):b.Size;
+        var slot=new Grid{Width=size,Height=size,VerticalAlignment=VerticalAlignment.Center};
+        var placeholder=UI.Glyph(entry.Dir?"\uE8B7":"\uE7C3",size*.85,dim);slot.Children.Add(placeholder);
+        var icon=new Image{Stretch=Stretch.Uniform};RenderOptions.SetBitmapScalingMode(icon,BitmapScalingMode.HighQuality);slot.Children.Add(icon);
+        bool loaded=false;
+        Action load=delegate{
+            if(loaded)return;loaded=true;
+            app.Icons.Get(entry,delegate(BitmapSource source){
+                slot.Children.Remove(placeholder);
+                if(b.Tint){
+                    var mask=new ImageBrush(source){Stretch=Stretch.Uniform};
+                    var layer=new Border{Background=UI.Paint(tab.Color==""?dim:tab.Color),OpacityMask=mask};slot.Children.Add(layer);
+                }else icon.Source=source;
+            });
+        };
+        string label=!app.S.ShowExt&&!entry.Dir?Path.GetFileNameWithoutExtension(entry.Title):entry.Title;
+        var text=UI.Text(label,12,color);
+        var tile=new Border{CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Tag=entry,Cursor=Cursors.Hand,
+            Padding=new Thickness(3,5,3,3),Height=b.List?size+12:size+48,ToolTip=UI.Stack(UI.Text(entry.Name,13,UI.Ink,true),UI.Para(entry.Path),UI.Text(entry.Modified.ToString("yyyy-MM-dd   HH:mm"),11,UI.Muted))};
+        if(b.List){tile.Child=UI.Dock(slot.Margin(5,0,10),text);}
+        else{
+            text.TextAlignment=TextAlignment.Center;text.TextWrapping=TextWrapping.Wrap;text.LineHeight=16;text.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;
+            text.Height=32;text.VerticalAlignment=VerticalAlignment.Top;
+            if(!b.Light)text.Effect=new DropShadowEffect{Color=Colors.Black,BlurRadius=3,Opacity=.86,ShadowDepth=1};
+            tile.Child=UI.Stack(slot,text.Margin(0,4));
+        }
+        // Begin the visible rows on the existing shell worker while WPF is
+        // still measuring the board. Give them priority over rolled-up groups.
+        if(!Folded&&drawn<=48)load();
+        else tile.Loaded+=delegate{load();};
+        tile.MouseEnter+=delegate{if(!selected.Contains(entry.Path))tile.Background=UI.Paint(UI.White,.13);};
+        tile.MouseLeave+=delegate{if(!selected.Contains(entry.Path))tile.Background=Brushes.Transparent;};
+        Point start=new Point();bool pressed=false;
+        tile.MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
+            e.Handled=true;Focus();start=e.GetPosition(this);pressed=true;
+            bool ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0,shift=(Keyboard.Modifiers&ModifierKeys.Shift)!=0;
+            int at=shown.IndexOf(entry);
+            if(shift&&last>=0){
+                if(!ctrl)selected.Clear();for(int i=Math.Min(last,at);i<=Math.Max(last,at);i++)selected.Add(shown[i].Path);
+            }else if(ctrl){if(!selected.Add(entry.Path))selected.Remove(entry.Path);}
+            else if(!selected.Contains(entry.Path)){selected.Clear();selected.Add(entry.Path);}
+            last=at;Highlight();
+            if(!app.S.Single&&e.ClickCount==2){pressed=false;Launch(entry);}
+            else tile.CaptureMouse();
+        };
+        tile.MouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){
+            e.Handled=true;if(!pressed)return;pressed=false;tile.ReleaseMouseCapture();
+            if(Keyboard.Modifiers==ModifierKeys.None){
+                selected.Clear();selected.Add(entry.Path);Highlight();
+                if(app.S.Single&&tile.IsMouseOver)Launch(entry);
+            }
+        };
+        tile.MouseMove+=delegate(object sender,MouseEventArgs e){
+            if(!pressed||e.LeftButton!=MouseButtonState.Pressed||selected.Count==0||(e.GetPosition(this)-start).Length<6)return;
+            pressed=false;tile.ReleaseMouseCapture();
+            string[] paths=shown.Where(a=>selected.Contains(a.Path)).Select(a=>a.Path).ToArray();
+            var data=new DataObject(DataFormats.FileDrop,paths);data.SetData("DeskGrid.Source",tab.Id);
+            board.Moving=true;try{DragDrop.DoDragDrop(tile,data,DragDropEffects.Copy|DragDropEffects.Link);}
+            finally{board.Moving=false;}
+        };
+        tile.MouseRightButtonUp+=delegate(object sender,MouseButtonEventArgs e){
+            e.Handled=true;
+            if(!selected.Contains(entry.Path)){selected.Clear();selected.Add(entry.Path);Highlight();}
+            if(NativeClick)NativeMenu(selected.ToArray());else ItemMenu(entry);
+        };
+        return tile;
+    }
+    void Highlight(){foreach(var pair in tiles)pair.Value.Background=selected.Contains(pair.Key)?UI.Paint("#93B9FF",.44):Brushes.Transparent;}
+    public void ClearSelection(){selected.Clear();last=-1;Highlight();}
+    void CopyFiles(){
+        if(selected.Count==0)return;
+        var paths=new StringCollection();paths.AddRange(selected.ToArray());UI.Try(()=>Clipboard.SetFileDropList(paths));
+    }
+    void Launch(Entry entry){
+        if(Portal&&entry.Dir){Navigate(entry.Path);return;}
+        if(board.IsPeek)board.Peek(false);Win.Open(entry.Path);
+    }
+    void Over(object sender,DragEventArgs e){
+        e.Handled=true;e.Effects=DragDropEffects.None;
+        if(!e.Data.GetDataPresent(DataFormats.FileDrop))return;
+        if(Portal){
+            if((e.KeyStates&DragDropKeyStates.ControlKey)!=0)e.Effects=e.AllowedEffects&DragDropEffects.Copy;
+            return;
+        }
+        if(Folded)Expand(true);
+        e.Effects=(e.AllowedEffects&DragDropEffects.Link)!=0?DragDropEffects.Link:e.AllowedEffects&DragDropEffects.Copy;
+        Point pt=e.GetPosition(scroll);
+        if(pt.Y>scroll.ActualHeight-22)scroll.LineDown();else if(pt.Y<16)scroll.LineUp();
+    }
+    void Dropped(object sender,DragEventArgs e){
+        e.Handled=true;if(!e.Data.GetDataPresent(DataFormats.FileDrop)){e.Effects=DragDropEffects.None;return;}
+        var paths=e.Data.GetData(DataFormats.FileDrop) as string[];if(paths==null||paths.Length==0)return;
+        if(Portal){
+            e.Effects=DragDropEffects.None;
+            if((e.KeyStates&DragDropKeyStates.ControlKey)==0||(e.AllowedEffects&DragDropEffects.Copy)==0)return;
+            string folder=Folder;
+            try{
+                var targets=PortalCopy.Plan(folder,paths);
+                if(!UI.Confirm("将 "+paths.Length+" 个文件复制到以下文件夹？\n"+folder+"\n原文件将保留。"))return;
+                e.Effects=DragDropEffects.Copy;board.Banner("正在复制文件…");
+                app.Copies++;
+                var copyThread=new System.Threading.Thread(delegate(){
+                    Exception issue=null;
+                    try{PortalCopy.Execute(paths,targets);}catch(Exception ex){issue=ex;}
+                    if(Application.Current==null)return;
+                    UI.Later(delegate{
+                        app.Copies--;
+                        if(issue!=null)UI.Error("复制中断，请检查目标文件夹。\n"+issue.Message);
+                        else board.Banner("已复制 "+paths.Length+" 个文件");
+                        app.Scan();
+                    });
+                });
+                copyThread.Name="DeskGrid file copy";copyThread.IsBackground=false;copyThread.Start();
+            }catch(Exception ex){UI.Error(ex.Message);}
+            return;
+        }
+        e.Effects=(e.AllowedEffects&DragDropEffects.Link)!=0?DragDropEffects.Link:DragDropEffects.Copy;
+        if(paths.Length==1&&Directory.Exists(paths[0])&&(Keyboard.Modifiers&ModifierKeys.Alt)!=0){app.Create(true,b,null,paths[0]);return;}
+        int at=-1;
+        foreach(var pair in tiles){
+            var p=e.GetPosition(pair.Value);
+            if(p.X>=0&&p.Y>=0&&p.X<=pair.Value.ActualWidth&&p.Y<=pair.Value.ActualHeight){
+                var entry=(Entry)pair.Value.Tag;
+                at=tab.Pins.FindIndex(x=>string.Equals(x,entry.Path,StringComparison.OrdinalIgnoreCase));
+                if(tab.Sort=="默认"&&Query==""&&tab.Filter==""){
+                    var arrangement=shown.Select(o=>o.Path).ToList();at=arrangement.IndexOf(entry.Path);
+                    app.S.Pin(tab,arrangement);
+                }
+                break;
+            }
+        }
+        app.S.Pin(tab,paths,at);app.Changed();board.Banner("已固定 "+paths.Length+" 个项目  ·  原文件位置不变");
+    }
+    void OpenMenu(ContextMenu m){
+        HoverMenu(true);m.Closed+=delegate{HoverMenu(false);};m.IsOpen=true;
+    }
+    void ItemMenu(Entry entry){OpenMenu(BuildItemMenu(entry));}
+    internal ContextMenu BuildItemMenu(Entry entry){
+        var m=UI.Menu();var paths=selected.ToArray();
+        UI.Item(m,paths.Length>1?"打开此项目":"打开",()=>Launch(entry),null,"\uE8E5");
+        if(entry.Dir){
+            UI.Item(m,"添加为文件夹入口",()=>app.Create(true,null,null,entry.Path));
+            UI.Item(m,"在资源管理器中打开",()=>Win.Open(entry.Path));
+        }
+        NewItems.Add(m,board,tab,Portal?Folder:null);
+        UI.Item(m,"打开所在位置",()=>Win.Locate(entry.Path));
+        UI.Item(m,"复制文件",CopyFiles);
+        UI.Item(m,"复制路径",()=>UI.Clip(string.Join(Environment.NewLine,paths)));
+        UI.Sep(m);
+        var move=UI.Item(m,"固定到分组"+(paths.Length>1?"  ("+paths.Length+")":""));
+        foreach(var t in app.S.Manual)UI.Item(move,app.S.Label(t),delegate{app.S.Pin(t,paths);app.Changed();});
+        if(!Portal&&paths.Any(p=>tab.Pins.Contains(p)))
+            UI.Item(m,"取消固定并按规则归类",delegate{tab.Pins.RemoveAll(p=>paths.Contains(p));app.Changed();});
+        if(!entry.Dir&&entry.Ext!=""&&!Portal)UI.Item(m,"将 "+entry.Ext+" 自动归入此标签",delegate{
+            app.S.Rules.Insert(0,new Rule{Value=entry.Ext,To=tab.Id});app.Changed();
+        });
+        UI.Sep(m);
+        string del=paths.Length>1?"删除选中的 "+paths.Length+" 个项目…":entry.Dir?"删除文件夹…":"删除文件…";
+        UI.Item(m,del,()=>DeleteSelected(paths),null,"\uE74D").InputGestureText="Del";
+        UI.Item(m,"属性",()=>Win.Properties(entry.Path));return m;
+    }
+    void Rename(){
+        string name=UI.Ask("重命名标签",tab.Name,app.Settings);
+        if(name!=null){tab.Name=name;app.Changed();}
+    }
+    void Transfer(Box target){
+        b.Tabs.Remove(tab);b.Selected=0;if(b.Tabs.Count==0)app.S.Groups.Remove(b);
+        target.Tabs.Add(tab);target.Selected=target.Tabs.Count-1;app.Changed();
+    }
+    public void Menu(){OpenMenu(BuildGroupMenu());}
+    internal ContextMenu BuildGroupMenu(){
+        var m=UI.Menu();
+        NewItems.Add(m,board,tab,Portal?Folder:null);
+        UI.Sep(m);
+        UI.Item(m,"重命名",Rename,null,"\uE8AC");
+        if(Portal){
+            var copyTip=UI.Item(m,"Ctrl + 拖入文件可复制到此处");copyTip.IsEnabled=false;
+            UI.Item(m,"离开桌面后返回起始文件夹",delegate{b.ResetFolder=!b.ResetFolder;app.Changed();},b.ResetFolder);
+            UI.Item(m,"搜索子文件夹",delegate{app.S.DeepSearch=!app.S.DeepSearch;app.Changed();},app.S.DeepSearch);
+            UI.Item(m,"更换起始文件夹",delegate{
+                var dir=Win.PickFolder();if(dir==null)return;tab.Folder=dir;board.Folders.Remove(tab.Id);HistoryStack(false).Clear();HistoryStack(true).Clear();app.Changed(true);
+            });
+        }
+        var tabs=UI.Item(m,"标签");
+        UI.Item(tabs,"新建普通标签",()=>app.Create(false,b));
+        UI.Item(tabs,"添加文件夹入口",()=>app.Create(true,b));
+        if(b.Tabs.Count>1){
+            UI.Item(tabs,"拆分为独立分组",delegate{var target=app.NewBox(tab.Name,"",null);target.Tabs.Clear();Transfer(target);});
+            UI.Item(tabs,"将此标签移到最前",delegate{b.Tabs.Remove(tab);b.Tabs.Insert(0,tab);b.Selected=0;app.Changed();});
+            UI.Sep(tabs);
+            foreach(var other in b.Tabs)UI.Item(tabs,other.Name,()=>Select(other),other==tab);
+        }
+        if(app.S.Groups.Count>1){
+            var dest=UI.Item(tabs,"合并到其他分组");
+            foreach(Box other in app.S.Groups.Where(q=>q!=b))UI.Item(dest,app.S.Label(other.Tab),()=>Transfer(other));
+        }
+        var sort=UI.Item(m,"排序与筛选");
+        foreach(string order in new[]{"默认","名称","类型","最近修改","最近创建","大小"})
+            UI.Item(sort,order,delegate{tab.Sort=order;app.Changed();},order==tab.Sort);
+        UI.Sep(sort);
+        UI.Item(sort,"仅显示匹配的项目…",delegate{
+            var tb=new TextBox{Text=tab.Filter};
+            if(UI.Dialog("筛选条件",UI.Stack(tb,UI.Para("输入关键词或通配符，如 *.pdf,*.docx。留空显示全部。")),()=>true)){
+                tab.Filter=tb.Text.Trim();app.Changed();
+            }
+        });
+        UI.Item(m,"分组外观与图标",()=>Editor.Appearance(app,b),null,"\uE790");
+        UI.Item(m,"列表视图",delegate{b.List=!b.List;app.Changed();},b.List);
+        UI.Item(m,"悬停展开，移开收起",delegate{b.Hover=!b.Hover;b.Fold=false;app.Changed();},b.Hover);
+        if(Hover)HoverSettings.AddMenu(m,app,b);
+        UI.Item(m,"锁定位置与大小",delegate{b.Locked=!b.Locked;app.Changed();},b.Locked);
+        UI.Item(m,"此分组单独遮罩",delegate{b.Private=!b.Private;board.Revealed=false;board.RevealOne=null;app.Changed();},b.Private);
+        UI.Item(m,"快速隐藏时保留",delegate{b.Keep=!b.Keep;app.Changed();},b.Keep);
+        var pages=UI.Item(m,"移至桌面页");
+        UI.Item(pages,"所有页面显示",delegate{b.Sticky=!b.Sticky;app.Changed();},b.Sticky);
+        foreach(Page page in app.S.Pages)UI.Item(pages,page.Name,delegate{b.Page=page.Id;b.Sticky=false;app.Changed();},!b.Sticky&&b.Page==page.Id);
+        UI.Sep(m);
+        UI.Item(m,"刷新",app.Scan,null,"\uE72C");
+        UI.Item(m,"桌格设置",()=>app.Show(0),null,"\uE713");
+        UI.Item(m,b.Tabs.Count>1?"移除此标签…":"移除此分组…",()=>app.Delete(b,tab));return m;
+    }
+}
+}

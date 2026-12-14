@@ -1,0 +1,16 @@
+/*
+!/.gitignore
+!/README.md
+!/build.ps1
+!/build-installer.ps1
+!/使用说明.txt
+!/恢复原桌面.cmd
+!/src/
+/src/*
+!/src/*.cs
+!/src/app.manifest
+!/src/Theme.xaml
+!/src/DeskGrid.ico
+!/installer/
+/installer/*
+!/installer/DeskGrid.nsi

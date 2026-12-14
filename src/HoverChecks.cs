@@ -1,0 +1,91 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Web.Script.Serialization;
+
+namespace DeskGrid {
+static partial class Verification {
+    static void HoverChecks(Hub h){
+        Check(GroupView.RollDuration(400,400)==300&&GroupView.RollDuration(100,400)==150&&
+            GroupView.RollDuration(1,400)==75,"full 300 ms travel with shorter reversal for partially visible content");
+        var prior=h.S;var d=h.Desk;var sample=State.Initial(Win.Work);
+        var path=Path.Combine(Root,"hover.json");
+        var json=new JavaScriptSerializer().Serialize(sample).Replace("\"HoverCloseMs\":0,","").Replace("\"HoverCloseMs\":null,","");
+        File.WriteAllText(path,json);
+        h.S=sample=Store.Read(path);
+        var first=sample.Groups[0];first.Hover=true;
+        Check(!json.Contains("HoverCloseMs")&&sample.HoverCloseMs==0&&first.HoverCloseMs==null,"hover delay defaults to immediate for legacy layouts");
+        h.Bind();d.Chosen.Clear();d.Render();Drain(90);
+        Func<GroupView> find=()=>d.Layer.Children.OfType<GroupView>().First(view=>view.Group==first);
+        var v=find();
+        Action enter=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
+        Action exit=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
+        enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==300,"hover starts 300 ms opening transition");
+        var originalCache=v.CacheMode;
+        Check(originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>3000000||
+            Math.Max(v.Width,v.Height)*Win.Scale>4096,"bounded hover bitmap cache during animation");
+        Drain(115);
+        Check(v.VisiblePaneHeight>Box.HeaderHeight&&v.VisiblePaneHeight<v.Height,"opening reveals a partial frame while keeping content at full size");
+        Drain(260);
+        Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.Height>Box.HeaderHeight,"opening completes at full height");
+        exit();Check(!v.HoverOpen&&v.InTransition,"zero delay starts closing transition before MouseLeave returns");
+        Drain(125);
+        double middle=v.VisiblePaneHeight;
+        Check(middle>Box.HeaderHeight&&middle<v.Height,"closing reveals an intermediate frame");
+        enter();Check(v.HoverOpen&&v.InTransition&&Math.Abs(v.VisiblePaneHeight-middle)<2,"reversing a transition resumes at the visible height");
+        Check(object.ReferenceEquals(v.CacheMode,originalCache),"reversal preserves the cached group surface");
+        Drain(395);
+        Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.HoverOpen,"old completion cannot close a reopened group");
+        exit();Drain(135);
+        Check(v.InTransition&&v.VisiblePaneHeight>Box.HeaderHeight,"300 ms closing transition is still active at midpoint");
+        Drain(260);
+        Check(!v.InTransition&&v.Height==Box.HeaderHeight,"closing completes on the original title bar");
+        Check(v.Clip==null&&v.Height==Box.HeaderHeight,"completed animation leaves no clip or hidden hit area");
+        sample.HoverCloseMs=220;
+        enter();exit();Drain(55);
+        Check(v.HoverOpen,"custom hover delay keeps group visible before deadline");
+        Drain(230);Check(!v.HoverOpen&&v.InTransition,"custom delay starts animation after deadline");
+        Drain(395);Check(v.Height==Box.HeaderHeight,"delayed animation settles at title height");
+        enter();exit();Drain(35);enter();Drain(270);
+        Check(v.HoverOpen,"re-entering cancels pending hover timer");
+        exit();v.HoverMenu(true);Drain(255);
+        Check(v.HoverOpen,"opening a menu cancels pending hover timer");
+        sample.HoverCloseMs=0;v.HoverMenu(false);
+        Check(!v.HoverOpen,"menu close resumes immediate fold outside the group");
+        enter();d.Moving=true;exit();
+        Check(v.Height>Box.HeaderHeight,"hover close deferred during a file drag");
+        d.Moving=false;
+        Check(!v.HoverOpen,"hover close resumes as soon as drag ends");
+        sample.HoverCloseMs=900;
+        var sub=HoverSettings.AddMenu(UI.Menu(),h,first);
+        Action<MenuItem> choose=x=>x.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        choose((MenuItem)sub.Items[1]);Drain(65);v=find();enter();exit();
+        Check(first.HoverCloseMs==0&&!v.HoverOpen&&sample.HoverCloseMs==900,"individual immediate override beats global delay");
+        sub=HoverSettings.AddMenu(UI.Menu(),h,first);
+        choose((MenuItem)sub.Items[0]);Drain(65);v=find();enter();exit();
+        Check(!first.HoverCloseMs.HasValue&&v.Height>Box.HeaderHeight,"group can follow the global hover delay again");
+        sample.AllHover=true;first.Hover=false;first.HoverCloseMs=155;
+        Store.Save(sample,path);var saved=Store.Read(path);
+        Check(saved.HoverCloseMs==900&&saved.Groups[0].HoverCloseMs==155&&saved.Groups[1].HoverCloseMs==null,"custom and inherited hover delays survive save and reload");
+        d.Render();Drain(85);v=find();enter();exit();Drain(210);
+        Check(!v.HoverOpen&&v.InTransition,"individual custom delay works under all-groups hover");
+        saved.HoverCloseMs=-5;saved.Groups[0].HoverCloseMs=70000;saved.Validate();
+        Check(saved.HoverCloseMs==0&&saved.Groups[0].HoverCloseMs==60000,"invalid layout delays bounded to 0 through 60000 ms");
+        h.S=prior;h.Bind();d.Chosen.Clear();d.Render();Drain(90);
+    }
+    static void HoverControls(Center center,Hub h){
+        var field=Descend<TextBox>(center).First(q=>q.Name=="HoverCloseMs");
+        field.Text="1234";
+        Check(h.S.HoverCloseMs==1234,"global hover delay accepts exact millisecond input");
+        field.Text="-1";field.Text="60001";field.Text="abc";field.Text="";
+        Check(h.S.HoverCloseMs==1234,"invalid hover delay input cannot overwrite last valid value");
+        field.Text="60000";
+        Check(h.S.HoverCloseMs==60000,"global hover delay accepts upper limit");
+        Click(Descend<Button>(center).First(q=>object.Equals(q.Content,"恢复默认")));
+        Check(h.S.HoverCloseMs==0&&field.Text=="0","reset hover delay to immediate");
+    }
+}
+}

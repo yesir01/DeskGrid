@@ -1,0 +1,306 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using System.Windows.Media.Animation;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace DeskGrid {
+partial class Board:Window {
+    internal Hub App;
+    public State S{get{return App.S;}}
+    public bool IsPeek,Hidden,Drawing,Revealed;
+    bool moving;
+    public bool Moving{
+        get{return moving;}
+        set{
+            if(moving==value)return;
+            moving=value;
+            if(!moving)foreach(var view in Layer.Children.OfType<GroupView>())view.ResumeHoverClose();
+        }
+    }
+    public Dictionary<string,string> Folders=new Dictionary<string,string>(),Queries=new Dictionary<string,string>();
+    public Dictionary<string,Stack<string>> Back=new Dictionary<string,Stack<string>>(),Forward=new Dictionary<string,Stack<string>>();
+    public Dictionary<string,double> Offsets=new Dictionary<string,double>();
+    public Canvas Layer=new Canvas();
+    Grid root=new Grid();
+    Border hint=new Border(),outline;
+    DispatcherTimer clear;
+    public IntPtr Handle;
+    public Rect Bounds;
+    internal DesktopArea Area;
+    DateTime nextCheck;
+    bool geometryPending;
+    [StructLayout(LayoutKind.Sequential)] struct WinPos {
+        public IntPtr Handle,After;
+        public int X,Y,CX,CY;
+        public uint Flags;
+    }
+    Point? down;
+    bool swiping,lasso;
+    public string RevealOne;
+    public HashSet<Box> Chosen=new HashSet<Box>();
+    Dictionary<Box,Point> origins=new Dictionary<Box,Point>();
+    public bool Mask{get{return S.Private&&!Revealed;}}
+    public bool Covered(Box b){return (S.Private||b.Private)&&!(S.RevealMode==0&&Revealed)&&!(S.RevealMode==1&&RevealOne==b.Id);}
+    public void Mark(Box b){
+        if(b.Locked||S.Lock)return;
+        if(!Chosen.Remove(b))Chosen.Add(b);ShowSelection();
+    }
+    public void ShowSelection(){
+        foreach(var v in Layer.Children.OfType<GroupView>())v.Marked(Chosen.Contains(v.Group));
+    }
+    public void SelectArea(Rect area){
+        if(S.Lock)return;
+        if((Keyboard.Modifiers&ModifierKeys.Control)==0)Chosen.Clear();
+        foreach(var v in Layer.Children.OfType<GroupView>().Where(x=>!x.Group.Locked&&area.IntersectsWith(x.OnScreen)))Chosen.Add(v.Group);
+        ShowSelection();if(Chosen.Count>1)Banner("已选中 "+Chosen.Count+" 个分组  ·  拖动任意标题栏一起移动");
+    }
+    public void ResetNavigation(){
+        bool dirty=false;
+        foreach(var b in S.Groups.Where(q=>q.ResetFolder))foreach(var t in b.Tabs){
+            dirty|=Folders.Remove(t.Id);Back.Remove(t.Id);Forward.Remove(t.Id);
+        }
+        if(dirty){App.Watch();UI.Later(Render);}
+    }
+    public Board(Hub app){
+        App=app;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;
+        AllowsTransparency=true;Background=Brushes.Transparent;ShowActivated=false;FontFamily=UI.Font;FontSize=13;
+        UseLayoutRounding=true;TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
+        WindowStartupLocation=WindowStartupLocation.Manual;
+        root.Children.Add(Layer);Content=root;
+        hint.Background=UI.Paint("#12213B",.96);hint.CornerRadius=new CornerRadius(12);hint.Padding=new Thickness(20,12,20,12);
+        hint.IsHitTestVisible=false;hint.Visibility=Visibility.Collapsed;
+        hint.VerticalAlignment=VerticalAlignment.Top;hint.HorizontalAlignment=HorizontalAlignment.Center;
+        hint.Margin=new Thickness(0,28,0,0);root.Children.Add(hint);
+        clear=UI.Timer(1700,delegate{hint.Visibility=Visibility.Collapsed;clear.Stop();});
+        SourceInitialized+=delegate{
+            Handle=new WindowInteropHelper(this).Handle;
+            Win.SetWindowLong(Handle,-20,(Win.GetWindowLong(Handle,-20)|0x80)&~0x40000);
+            var src=HwndSource.FromHwnd(Handle);src.AddHook(Messages);
+            Area.Apply(Handle);
+        };
+        InitSurface();
+        Activated+=delegate{if(!IsPeek)UI.Later(Lower);};
+        ContentRendered+=delegate{if(IsVisible)Area.Apply(Handle);};
+        Layer.LostMouseCapture+=delegate(object sender,MouseEventArgs e){
+            if(e.OriginalSource==Layer&&down.HasValue&&!Layer.IsMouseCaptured)EndDraw();
+        };
+        Closing+=delegate(object o,System.ComponentModel.CancelEventArgs e){
+            if(!App.Closing&&!Program.Test){e.Cancel=true;UI.Later(delegate{App.Pause();App.Show(0);});}
+        };
+        Deactivated+=delegate{
+            if(!App.Running||App.Closing)return;
+            CancelPointer();
+            if(Revealed||RevealOne!=null){Revealed=false;RevealOne=null;UI.Later(Render);}
+            if(!Moving)ResetNavigation();
+            if(IsPeek&&!Moving)UI.Later(delegate{if(!IsActive&&!Moving&&IsPeek)Peek(false);});
+        };
+        PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
+            if(Sizing!=null){
+                if(e.Key==Key.Escape){Sizing.CancelResize();e.Handled=true;return;}
+                if(e.Key==Key.LeftAlt||e.Key==Key.RightAlt||e.SystemKey==Key.LeftAlt||e.SystemKey==Key.RightAlt){Sizing.ChangeBypass(true);e.Handled=true;return;}
+            }
+            if(DraggingGroups&&(e.Key==Key.LeftAlt||e.Key==Key.RightAlt||e.SystemKey==Key.LeftAlt||e.SystemKey==Key.RightAlt)){MovingBy(lastDelta,true);e.Handled=true;return;}
+            if(e.Key==Key.Escape&&DraggingGroups){CancelPointer();e.Handled=true;return;}
+            if(e.Key==Key.Escape&&(Drawing||IsPeek)){Peek(false);e.Handled=true;}
+            if(e.Key==Key.Escape){CancelPointer();Chosen.Clear();ShowSelection();}
+            if(e.Key==Key.F5){App.Scan();e.Handled=true;}
+        };
+        PreviewKeyUp+=delegate(object sender,KeyEventArgs e){
+            if(Sizing!=null&&(e.Key==Key.LeftAlt||e.Key==Key.RightAlt||e.SystemKey==Key.LeftAlt||e.SystemKey==Key.RightAlt)){Sizing.ChangeBypass(false);e.Handled=true;return;}
+            if(DraggingGroups&&(e.Key==Key.LeftAlt||e.Key==Key.RightAlt||e.SystemKey==Key.LeftAlt||e.SystemKey==Key.RightAlt)){MovingBy(lastDelta,false);e.Handled=true;}
+        };
+        Layer.MouseDown+=MouseStart;Layer.MouseMove+=MouseTrack;Layer.MouseUp+=MouseEnd;
+        Layer.MouseWheel+=delegate(object o,MouseWheelEventArgs e){
+            if(e.OriginalSource==Layer&&S.Pages.Count>1){App.Switch(e.Delta>0?-1:1);e.Handled=true;}
+        };
+        Position();
+    }
+    IntPtr Messages(IntPtr w,int msg,IntPtr wp,IntPtr lp,ref bool handled){
+        // Normal desktop use must never raise the board above application windows.
+        if(msg==0x0046&&!IsPeek&&!placing&&lp!=IntPtr.Zero){
+            var pos=(WinPos)Marshal.PtrToStructure(lp,typeof(WinPos));
+            if((pos.Flags&4)==0&&pos.After!=new IntPtr(-2)){
+                pos.Flags|=4;Marshal.StructureToPtr(pos,lp,false);
+            }
+        }
+        if(msg==0x0084&&Area!=null){
+            long xy=lp.ToInt64();
+            if(!Area.ContainsPixel((short)(xy&65535),(short)((xy>>16)&65535))){handled=true;return new IntPtr(-1);}
+        }
+        if(msg==0x1a||msg==0x7e||msg==0x02e0){
+            if(!geometryPending){
+                geometryPending=true;
+                UI.Later(delegate{geometryPending=false;if(!App.Closing&&App.Running){Material.Reset();Position();Render();}});
+            }
+        }
+        if(msg==0x112&&(wp.ToInt32()&0xfff0)==0xf020&&!IsPeek){handled=true;UI.Later(Lower);}
+        return IntPtr.Zero;
+    }
+    public void Position(){Position(DesktopArea.Read());}
+    void Position(DesktopArea area){
+        if(DraggingGroups||Sizing!=null)CancelPointer();
+        Area=area;Bounds=DesktopArea.Logical(Area.Extent);
+        root.Clip=Area.Clip();
+        Left=Bounds.Left;Top=Bounds.Top;Width=Bounds.Width;Height=Bounds.Height;
+        foreach(var b in S.Groups)b.Fit(Area.Closest(new Point(b.X+b.W*.5,b.Y+20)),S.AllHover);
+        Area.Apply(Handle);
+    }
+    void CancelPointer(){
+        if(Sizing!=null)Sizing.CancelResize();
+        AbortMove();
+        if(down.HasValue||Layer.IsMouseCaptured)EndDraw();
+        if(IsMouseCaptureWithin&&Mouse.Captured!=null)Mouse.Capture(null);
+        Moving=false;
+    }
+    public Point Absolute(Point local){return new Point(local.X+Bounds.X,local.Y+Bounds.Y);}
+    public void Place(FrameworkElement v,Box b){Canvas.SetLeft(v,b.X-Bounds.X);Canvas.SetTop(v,b.Y-Bounds.Y);}
+    public void Lower(){MaintainDesktop(true);}
+    public void Maintain(){
+        if(Handle==IntPtr.Zero)return;
+        if((IsMouseCaptureWithin||Moving||down.HasValue)&&Mouse.LeftButton==MouseButtonState.Released&&Mouse.RightButton==MouseButtonState.Released&&Mouse.MiddleButton==MouseButtonState.Released)
+            CancelPointer();
+        if(Moving)return;
+        if(DateTime.UtcNow>=nextCheck){
+            nextCheck=DateTime.UtcNow.AddSeconds(2);
+            var updated=DesktopArea.Read();
+            if(!updated.Parts.SequenceEqual(Area.Parts)){Position(updated);Render();}
+            else{
+                DesktopArea.Edges rect;
+                if(!Win.IsIconic(Handle)&&DesktopArea.GetWindowRect(Handle,out rect)&&rect.Rect!=Area.Extent)Area.Apply(Handle);
+            }
+        }
+        if(IsPeek)return;
+        if(Revealed&&!IsActive){Revealed=false;Render();}
+        if(RevealOne!=null&&!Layer.Children.OfType<GroupView>().Any(v=>v.Group.Id==RevealOne&&v.IsMouseOver)){RevealOne=null;Render();}
+    }
+    public void Banner(string text){
+        hint.Child=UI.Text(text,14,UI.White,true);hint.Visibility=Visibility.Visible;clear.Again();
+    }
+    public void Render(){
+        if(App.Closing)return;
+        if(DraggingGroups||Sizing!=null)CancelPointer();
+        Layer.Children.Clear();Chosen.RemoveWhere(b=>!S.Visible.Contains(b)||b.Locked||S.Lock);
+        Layer.Background=IsPeek?UI.Paint("#08132C",.58):S.HideNative&&!App.ReadingInitial&&App.Status==""?UI.Paint("#000000",.005):Brushes.Transparent;
+        if(Drawing)return;
+        foreach(var b in S.Visible.Where(b=>!Hidden||b.Keep||IsPeek)){
+            b.Fit(Area.Closest(new Point(b.X+b.W*.5,b.Y+20)),S.AllHover);
+            var v=new GroupView(this,b);v.Marked(Chosen.Contains(b));Place(v,b);Layer.Children.Add(v);
+        }
+        if(!S.Visible.Any()&&!Hidden)Banner("空白桌面  ·  右键拖动绘制分组");
+    }
+    public void Refresh(){foreach(GroupView g in Layer.Children.OfType<GroupView>().ToList())g.Refresh();}
+    public void Toggle(){
+        if(IsPeek)Peek(false);Hidden=!Hidden;Render();
+        if(Hidden)Banner("分组已隐藏  ·  "+(S.Hotkeys&&S.Shortcuts[1]!=0?App.KeyName(1):"托盘菜单")+" 恢复");
+    }
+    public void Peek(bool on){
+        EndDraw();Drawing=false;
+        IsPeek=on;Topmost=on;
+        if(on){if(!IsVisible)Show();if(!Program.Test){Activate();Focus();}}
+        else {Revealed=false;RevealOne=null;Lower();}
+        if(IsVisible)Area.Apply(Handle);
+        Render();
+        if(on)Banner("快速查看  ·  "+(Mask?"点击分组以查看":"Esc 返回桌面"));
+    }
+    public void Draw(){
+        if(!App.Running)return;
+        Peek(true);Drawing=true;Render();Cursor=Cursors.Cross;
+        Banner("拖出一个矩形创建分组  ·  Esc 取消");clear.Stop();
+    }
+    void EndDraw(){
+        if(outline!=null){Layer.Children.Remove(outline);outline=null;}
+        down=null;
+        if(Layer.IsMouseCaptured)Layer.ReleaseMouseCapture();
+        Cursor=null;swiping=false;lasso=false;hint.Visibility=Visibility.Collapsed;
+    }
+    void MouseStart(object sender,MouseButtonEventArgs e){
+        if(e.OriginalSource!=Layer)return;
+        if(!Drawing&&e.ChangedButton==MouseButton.Left&&e.ClickCount==2&&S.Quick){Toggle();e.Handled=true;return;}
+        if(IsPeek&&!Drawing&&e.ChangedButton==MouseButton.Left){Peek(false);return;}
+        lasso=!Drawing&&e.ChangedButton==MouseButton.Left;
+        if(lasso){foreach(var g in Layer.Children.OfType<GroupView>())g.ClearSelection();
+            if((Keyboard.Modifiers&ModifierKeys.Control)==0){Chosen.Clear();ShowSelection();}
+        }
+        swiping=e.ChangedButton==MouseButton.Middle;
+        if(!Drawing&&!swiping&&!lasso&&e.ChangedButton!=MouseButton.Right)return;
+        desktopShift=!Drawing&&e.ChangedButton==MouseButton.Right&&ShellMenu.Shift;
+        down=e.GetPosition(Layer);Layer.CaptureMouse();e.Handled=true;
+    }
+    void MouseTrack(object sender,MouseEventArgs e){
+        if(!down.HasValue||swiping||desktopShift)return;
+        Rect a=new Rect(down.Value,e.GetPosition(Layer));
+        if(outline==null){
+            outline=new Border{BorderBrush=Brushes.White,BorderThickness=new Thickness(1.5),Background=UI.Paint("#788AFF",.36),CornerRadius=new CornerRadius(10),IsHitTestVisible=false};
+            Panel.SetZIndex(outline,9000);Layer.Children.Add(outline);
+        }
+        Canvas.SetLeft(outline,a.X);Canvas.SetTop(outline,a.Y);outline.Width=a.Width;outline.Height=a.Height;
+    }
+    void MouseEnd(object sender,MouseButtonEventArgs e){
+        if(!down.HasValue)return;
+        var from=down.Value;var to=e.GetPosition(Layer);bool swipe=swiping,select=lasso;
+        var rect=new Rect(Absolute(from),Absolute(to));EndDraw();e.Handled=true;
+        if(select){if(rect.Width>5&&rect.Height>5)SelectArea(rect);return;}
+        if(swipe){if(Math.Abs(to.X-from.X)>60)App.Switch(to.X<from.X?1:-1);return;}
+        if(!Drawing&&e.ChangedButton==MouseButton.Right&&ShellMenu.Requested(desktopShift,ShellMenu.Shift)){
+            NativeDesktop();return;
+        }
+        if(rect.Width>75&&rect.Height>60){
+            if(Drawing)Peek(false);App.Create(false,null,rect);
+        }else if(!Drawing&&!IsPeek)DesktopMenu(Absolute(from));
+    }
+    public void DesktopMenu(Point at){BuildDesktopMenu(at).IsOpen=true;}
+    internal ContextMenu BuildDesktopMenu(Point at){
+        ContextMenu m=UI.Menu();
+        NewItems.Add(m,this,null,null);
+        UI.Sep(m);
+        UI.Item(m,"新建分组",()=>App.Create(false,null,new Rect(at,new Size(420,300))),null,"\uE710");
+        UI.Item(m,"新建文件夹入口",()=>App.Create(true,null,new Rect(at,new Size(430,340))),null,"\uE8B7");
+        UI.Item(m,"打开桌面文件夹",()=>Win.Open(App.Roots.First()));
+        UI.Item(m,"打开回收站",()=>Process.Start("explorer.exe","shell:RecycleBinFolder"));
+        UI.Sep(m);
+        var pages=UI.Item(m,"桌面页");
+        foreach(Page p in S.Pages)UI.Item(pages,p.Name,delegate{S.Current=p.Id;Hidden=false;App.Changed();},S.Current==p.Id);
+        UI.Item(pages,"新建桌面页…",App.AddPage);
+        UI.Item(m,"查找项目",Find,null,"\uE721");
+        UI.Item(m,"刷新",App.Scan,null,"\uE72C");
+        UI.Item(m,Hidden?"显示分组":"隐藏分组",Toggle);
+        UI.Item(m,"隐私模式",App.Privacy,S.Private);
+        UI.Item(m,"锁定布局",delegate{S.Lock=!S.Lock;App.Changed();},S.Lock);
+        UI.Sep(m);UI.Item(m,"桌格设置",()=>App.Show(0),null,"\uE713");
+        UI.Item(m,"暂停并还原系统图标",App.Pause);return m;
+    }
+    public void Reveal(){if(S.RevealMode!=0){Banner(S.RevealMode==1?"悬停查看分组":"已设置为始终遮罩，请从设置关闭");return;}Activate();Revealed=true;Render();}
+    public void Find(){
+        if(IsPeek)Peek(false);
+        var search=new TextBox{ToolTip="输入文件名、扩展名或分组名"};
+        var results=new ListBox{Height=344,BorderBrush=UI.Paint(UI.Line),HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        var source=new List<Tuple<string,string>>();
+        foreach(var t in S.Manual){
+            List<Entry> entries;if(!App.Bins.TryGetValue(t.Id,out entries))continue;
+            foreach(var e in entries)source.Add(Tuple.Create(e.Path,S.Label(t)));
+        }
+        Action fill=delegate{
+            results.Items.Clear();
+            foreach(var pair in source.Where(x=>(Path.GetFileName(x.Item1)+" "+x.Item2).IndexOf(search.Text.Trim(),StringComparison.CurrentCultureIgnoreCase)>=0).Take(300)){
+                results.Items.Add(new ListBoxItem{Content=UI.Dock(null,UI.Text(Path.GetFileName(pair.Item1)),UI.Text(pair.Item2,11,UI.Muted)).Margin(8,6,8,6),Tag=pair.Item1});
+            }
+            results.SelectedIndex=0;
+        };
+        search.TextChanged+=delegate{fill();};search.Loaded+=delegate{search.Focus();};
+        search.PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(e.Key==Key.Down){results.Focus();e.Handled=true;}};
+        results.MouseDoubleClick+=delegate{if(results.SelectedItem!=null)Window.GetWindow(results).DialogResult=true;};
+        fill();
+        if(UI.Dialog("搜索桌面与固定项目",UI.Stack(search,UI.Para("按名称或分组筛选。文件夹入口可在各自的搜索框内查找。"),results),()=>results.SelectedItem!=null,null,610,"打开")&&results.SelectedItem!=null)
+            Win.Open((string)((ListBoxItem)results.SelectedItem).Tag);
+    }
+}
+}

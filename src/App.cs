@@ -1,0 +1,395 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Markup;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Forms=System.Windows.Forms;
+using Microsoft.Win32;
+using System.Reflection;
+[assembly:AssemblyTitle("桌格 DeskGrid")]
+[assembly:AssemblyDescription("Windows 桌面分区与文件夹入口")]
+[assembly:AssemblyVersion("2.0.0.0")]
+namespace DeskGrid {
+static class Program {
+    internal static bool Test,Login;
+    internal static bool SignalSettings(bool login){return !login;}
+    [STAThread] static int Main(string[] args){
+        if(args.Length==2&&args[0]=="--install-product")return SetupBridge.Install(args[1]);
+        if(args.Length==1&&args[0]=="--unregister-product")return SetupBridge.Remove();
+        int pid;
+        if(args.Length==2&&args[0]=="--restore-on-exit"&&int.TryParse(args[1],out pid)){Win.Guard(pid);return 0;}
+        if(args.Length==1&&args[0]=="--pause"){
+            EventWaitHandle ev;
+            if(EventWaitHandle.TryOpenExisting(@"Local\DeskGrid.Pause.v1",out ev)){using(ev)ev.Set();}
+            else Win.RecoverMarkers();
+            return 0;
+        }
+        Test=args.Length==1&&args[0]=="--verify";
+        Login=args.Length==1&&args[0]=="--login";
+        if(Test)Store.Home=Path.Combine(Path.GetDirectoryName(Win.Exe),"checks","run-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
+        Hub h=null;bool owner=false;
+        try{
+            Directory.CreateDirectory(Store.Home);
+            bool first;
+            using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid."+(Test?Guid.NewGuid().ToString():"Show.v1"),out first)){
+                if(!first){if(SignalSettings(Login))signal.Set();return 0;}
+                if(!Test){
+                    owner=true;
+                    PrepareStartup();
+                    if(Login)LoginFrame.Present();
+                    Win.PrepareRecovery();
+                }
+                var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+                if(Test){UI.Theme();return Verification.Run(app);}
+                h=new Hub();
+                var initial=h.ReadFiles();
+                UI.Theme();
+                app.SessionEnding+=delegate{h.EndSession();};
+                app.Exit+=delegate{h.Cleanup();};
+                app.DispatcherUnhandledException+=delegate(object obj,DispatcherUnhandledExceptionEventArgs e){
+                    Log(e.Exception);e.Handled=true;
+                    h.Running=false;LoginFrame.Close();Win.NativeIcons(false);
+                    if(h.Desk!=null)h.Desk.Hide();
+                    UI.Error("操作未完成，已暂停并尝试还原桌面图标。\n"+e.Exception.Message);
+                };
+                h.Signal=signal;h.Start(initial);
+                return app.Run();
+            }
+        }catch(Exception ex){
+            Log(ex);if(owner){LoginFrame.Close();Win.NativeIcons(false);}if(!Test)UI.Error("启动失败\n"+ex.Message);return 1;
+        }finally{if(owner){LoginFrame.Close();Win.NativeIcons(false);}}
+    }
+    static void PrepareStartup(){
+        // The CLR records a list of methods, not desktop content. On later
+        // launches it can prepare that code concurrently with startup.
+        try{
+            System.Runtime.ProfileOptimization.SetProfileRoot(Store.Home);
+            System.Runtime.ProfileOptimization.StartProfile("DeskGrid-startup.profile");
+        }catch(Exception){ /* A read-only profile must not prevent startup. */ }
+    }
+    public static void Log(Exception ex){
+        try{File.AppendAllText(Path.Combine(Store.Home,"error.log"),DateTime.Now+" "+ex+Environment.NewLine,Encoding.UTF8);}catch{}
+    }
+}
+class Hub {
+    public State S;
+    public Board Desk;
+    public Center Settings;
+    public IconBank Icons=new IconBank();
+    public EventWaitHandle Signal,PauseSignal,SetupSignal;
+    public bool Running,Closing;
+    internal bool ReadingInitial;
+    DateTime retryUntil;
+    public string Status="",Conflicts="";
+    public int Missing,Copies;
+    public Dictionary<string,List<Entry>> Bins=new Dictionary<string,List<Entry>>();
+    public List<Entry> Files=new List<Entry>();
+    public string[] Roots={Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)};
+    public List<FileSystemWatcher> Watches=new List<FileSystemWatcher>();
+    Forms.NotifyIcon tray;
+    DispatcherTimer save,refresh,tick;
+    HwndSource messages;
+    bool busy,rerun,startPeek,autoKnown,autoEnabled;
+    internal bool DirectEnabled{get{return Win.CanKeep(Win.DirectDesktop,autoEnabled,S.HideNative,Running&&Status=="");}}
+    public void UpdateLogin(){
+        bool wasReady=autoKnown&&autoEnabled;
+        autoEnabled=Win.ConfirmedLogin();
+        autoKnown=true;
+        SyncNativeIcons();
+        if(!Program.Test){
+            if(!DirectEnabled)LoginFrame.Forget();
+            else if(!wasReady||!File.Exists(LoginFrame.Cache))LoginFrame.Queue();
+        }
+    }
+    public void EndSession(){
+        if(!Program.Test)Win.EndSession(!autoKnown?Running&&S.HideNative:DirectEnabled);
+        Cleanup();
+    }
+    int counter;
+    DateTime day;
+    readonly string[] hotNames={"快速查看","隐藏 / 显示","绘制分组","上一页","下一页","隐私模式","查找项目"};
+    public static string Shortcut(int k){return k==0?"已停用":"Ctrl + Alt + "+(k==37?"←":k==39?"→":k>=48&&k<=57?((char)k).ToString():((Forms.Keys)k).ToString());}
+    public string KeyName(int i){return Shortcut(S.Shortcuts[i]);}
+    public Hub(){
+        save=UI.Timer(360,Flush);refresh=UI.Timer(350,Scan);tick=UI.Timer(600,Tick);
+    }
+    public void Start(Task<FileScan> initial=null){
+        if(initial==null)initial=ReadFiles();
+        bool first=!File.Exists(Store.FileName);
+        if(!first)try{S=Store.Read(Store.FileName);}
+        catch(Exception ex){
+            Program.Log(ex);File.Copy(Store.FileName,Path.Combine(Store.Home,"layout-damaged-"+DateTime.Now.Ticks+".json"));
+            try{S=Store.Read(Store.FileName+".bak");Status="已从备份恢复配置。";}
+            catch{first=true;UI.Error("配置文件无法读取。已保留原文件，请从快照恢复。");}
+        }
+        if(first)S=State.Initial(Win.Work);
+        Desk=new Board(this);
+        if(LoginFrame.Active)Desk.ContentRendered+=delegate{LoginFrame.Close();};
+        if(Program.Test)Desk.Opacity=0;
+        else PauseSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid.Pause.v1");
+        if(!Program.Test)SetupSignal=new EventWaitHandle(false,EventResetMode.AutoReset,SetupBridge.Channel(Win.Exe));
+        messages=new HwndSource(new HwndSourceParameters("DeskGrid hotkeys"){Width=0,Height=0,WindowStyle=0,ParentWindow=new IntPtr(-3)});
+        messages.AddHook(Handle);
+        SystemEvents.DisplaySettingsChanged+=ScreenChanged;
+        ReadingInitial=true;
+        ObserveScan(initial);
+        tick.Start();
+        if(first){if(!Program.Test){Win.NativeIcons(false);LoginFrame.Close();}Show(0);}
+        else{startPeek=S.StartPeek;ApplyDesktop();}
+        // Paint the saved layout before starting the shell integrations and
+        // disk watchers. A slow desktop directory must never block the board.
+        UI.Later(delegate{
+            if(Closing)return;
+            SetupTray();
+            Watch();
+            try{Win.DefaultStartup();}catch(Exception ex){
+                Program.Log(ex);
+                if(Running)Desk.Banner("请在外观与操作中检查登录自启设置");
+            }
+            UpdateLogin();
+        });
+    }
+    public void Enable(){
+        ApplyDesktop();
+        Save();
+    }
+    void ApplyDesktop(){
+        if(Closing||S==null)return;
+        Running=true;Desk.Hidden=false;LoginFrame.Queue();
+        retryUntil=DateTime.UtcNow.AddSeconds(12);
+        Desk.Position();Desk.Render();
+        if(!Desk.IsVisible)Desk.Show();
+        Desk.Area.Apply(Desk.Handle);
+        Desk.Lower();Hotkeys();if(startPeek){startPeek=false;Desk.Peek(true);}
+        UI.Later(SyncNativeIcons);
+        day=DateTime.Today;UI.Later(delegate{if(Running&&!Closing)UI.Try(()=>Store.Daily(S));});
+        if(Settings!=null)Settings.Rebuild();
+    }
+    public void SyncNativeIcons(){
+        if(Program.Test||Closing||!Running)return;
+        if(!S.HideNative||Status!=""){
+            Win.NativeIcons(false);LoginFrame.Forget();return;
+        }
+        if(!ReadingInitial&&autoKnown&&Desk.DisplayReady)Win.NativeIcons(true,DirectEnabled);
+    }
+    public void Pause(){
+        Running=false;LoginFrame.Close();Win.NativeIcons(false);Desk.Peek(false);Desk.Hide();Hotkeys();
+        if(Settings!=null)Settings.Rebuild();
+    }
+    public void ScreenChanged(object sender,EventArgs args){
+        UI.Later(delegate{if(Closing)return;Desk.Position();Changed();});
+    }
+    void Tick(){
+        if(SetupSignal!=null&&SetupSignal.WaitOne(0)){
+            if(Copies==0&&!Closing&&!Application.Current.Windows.OfType<Window>().Any(w=>w.IsVisible&&w!=Desk&&w!=Settings)){
+                Quit();return;
+            }
+        }
+        if(PauseSignal!=null&&PauseSignal.WaitOne(0)){Pause();Show(0);}
+        if(Signal!=null&&Signal.WaitOne(0))Show(0);
+        if(!Running)return;
+        Desk.Maintain();LoginFrame.TrySave(this);
+        if(DateTime.UtcNow<retryUntil){
+            if(S.HideNative&&Status==""&&!Win.ManagingIcons)SyncNativeIcons();
+            if(!busy&&Status!=""&&counter%4==3)Scan();
+        }
+        if(day!=DateTime.Today){day=DateTime.Today;UI.Try(()=>Store.Daily(S));Scan();}
+        if(++counter%10==0){
+            if(counter%100==0)UpdateLogin();
+            if(S.HideNative&&Status=="")SyncNativeIcons();
+            if(Watches.Count==0||counter%100==0)Scan();
+        }
+    }
+    public void Save(){if(!Program.Test&&(Running||File.Exists(Store.FileName)))save.Again();}
+    public void Flush(){
+        save.Stop();if(Program.Test)return;
+        try{
+            Store.Save(S,Store.FileName);
+            if(!S.HideNative||S.Private||S.StartPeek||S.Visible.Any(g=>g.Private))LoginFrame.Forget();
+            else if(DirectEnabled)LoginFrame.Queue();
+        }catch(Exception ex){Program.Log(ex);UI.Error("布局保存失败\n"+ex.Message);}
+    }
+    public void Changed(bool rescan=false){
+        Save();Bind();
+        if(Running)Desk.Render();
+        if(Settings!=null)Settings.Rebuild();
+        if(rescan){Watch();refresh.Again();}
+    }
+    public void Bind(){int n;Bins=S.Classify(Files,out n);Missing=n;}
+    void StopWatch(){foreach(var w in Watches)w.Dispose();Watches.Clear();}
+    public void Watch(){
+        StopWatch();
+        var paths=Roots.Concat(S.Groups.SelectMany(b=>b.Tabs).Select(t=>t.Folder)).Concat(Desk.Folders.Values)
+          .Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach(string path in paths.Take(64)){
+            try{
+                if(path.StartsWith(@"\\")||!Directory.Exists(path))continue;
+                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size};
+                w.Changed+=OnChange;w.Created+=OnChange;w.Deleted+=OnChange;w.Renamed+=OnRename;w.Error+=delegate{UI.Later(()=>refresh.Again());};
+                w.EnableRaisingEvents=true;Watches.Add(w);
+            }catch(Exception ex){Program.Log(ex);}
+        }
+    }
+    void OnChange(object sender,FileSystemEventArgs e){UI.Later(delegate{if(!Closing)refresh.Again();});}
+    void OnRename(object sender,RenamedEventArgs e){
+        UI.Later(delegate{
+            if(Closing)return;
+            foreach(var t in S.Manual)for(int i=0;i<t.Pins.Count;i++)
+                if(string.Equals(t.Pins[i],e.OldFullPath,StringComparison.OrdinalIgnoreCase)){t.Pins[i]=e.FullPath;Save();}
+            refresh.Again();
+        });
+    }
+    internal sealed class FileScan {
+        internal readonly List<Entry> Files=new List<Entry>();
+        internal readonly List<string> Errors=new List<string>();
+    }
+    internal Task<FileScan> ReadFiles(){
+        string[] roots=Roots.ToArray();
+        return Task.Run(delegate{
+            var result=new FileScan();
+            foreach(string root in roots.Distinct(StringComparer.OrdinalIgnoreCase)){
+                if(string.IsNullOrEmpty(root))continue;
+                try{result.Files.AddRange(Entry.Read(root,true));}
+                catch(Exception ex){result.Errors.Add(ex.Message);}
+            }
+            return result;
+        });
+    }
+    public void Scan(){
+        refresh.Stop();if(Closing)return;
+        if(busy){rerun=true;return;}
+        ObserveScan(ReadFiles());
+    }
+    void ObserveScan(Task<FileScan> scan){
+        busy=true;
+        if(scan.IsCompleted)FinishScan(scan);
+        else scan.ContinueWith(task=>UI.Later(()=>FinishScan(task)));
+    }
+    void FinishScan(Task<FileScan> scan){
+        busy=false;if(Closing)return;
+        var result=scan.Status==TaskStatus.RanToCompletion?scan.Result:new FileScan();
+        if(scan.IsFaulted)result.Errors.Add(scan.Exception.GetBaseException().Message);
+        if(scan.IsCanceled)result.Errors.Add("读取已取消");
+        bool updateSurface=ReadingInitial||Status!=""||result.Errors.Count>0;
+        if(!Program.Test&&Running&&DirectEnabled&&(ReadingInitial||result.Files.Count!=Files.Count||
+            !result.Files.Select(e=>e.Path+e.Modified.Ticks).SequenceEqual(Files.Select(e=>e.Path+e.Modified.Ticks))))LoginFrame.Queue();
+        Files=result.Files;Status=string.Join(" ",result.Errors);ReadingInitial=false;Bind();
+        if(Running){
+            if(Status!="")Win.NativeIcons(false);
+            if(updateSurface){Desk.Render();UI.Later(SyncNativeIcons);}
+            else Desk.Refresh();
+        }
+        if(Settings!=null)Settings.Counts();
+        if(rerun){rerun=false;refresh.Again();}
+    }
+    public void Show(int index){
+        if(Desk!=null&&Desk.IsPeek)Desk.Peek(false);
+        if(Settings==null)Settings=new Center(this);
+        Settings.Go(index);
+        if(Program.Test){Settings.Opacity=0;Settings.ShowActivated=false;Settings.ShowInTaskbar=false;}
+        Settings.Show();Settings.WindowState=WindowState.Normal;if(!Program.Test)Settings.Activate();
+    }
+    public void Switch(int step){
+        int n=S.Pages.Count;
+        S.Current=S.Pages[(S.Pages.IndexOf(S.Active)+n+step)%n].Id;Desk.Hidden=false;Changed();Desk.Banner(S.Active.Name);
+    }
+    public void AddPage(){
+        string label=UI.Ask("新建桌面页","桌面 "+(S.Pages.Count+1),Settings);if(label==null)return;
+        var page=new Page{Name=label};S.Pages.Add(page);S.Current=page.Id;NewBox("新分组","",null);Desk.Hidden=false;Changed();
+    }
+    public Box NewBox(string name,string folder,Rect? area){
+        Rect r=Win.AtCursor();int offset=(S.Visible.Count()%7)*24;
+        var b=new Box{Page=S.Current,X=r.X+60+offset,Y=r.Y+60+offset,Color=State.Colors[S.Groups.Count%State.Colors.Length]};
+        if(area.HasValue){Rect a=area.Value;b.X=a.X;b.Y=a.Y;b.W=a.Width;b.H=a.Height;r=Win.Near(a.TopLeft);}
+        b.Fit(r);b.Tabs.Add(new Shelf{Name=name,Folder=folder});S.Groups.Add(b);return b;
+    }
+    public void Create(bool portal,Box asTab=null,Rect? rect=null,string folder=null){
+        if(portal&&folder==null){folder=Win.PickFolder();if(folder==null)return;}
+        string name=portal?new DirectoryInfo(folder).Name:UI.Ask(asTab==null?"新建分组":"添加标签",asTab==null?"新分组":"新标签",Settings);
+        if(string.IsNullOrWhiteSpace(name))return;
+        if(asTab==null)NewBox(name,folder??"",rect);
+        else{asTab.Tabs.Add(new Shelf{Name=name,Folder=folder??""});asTab.Selected=asTab.Tabs.Count-1;}
+        Desk.Hidden=false;Changed(portal);
+    }
+    public void Delete(Box b,Shelf t){
+        if(t.Folder==""&&S.Manual.Count()==1){UI.Error("请保留至少一个普通标签，用于接收桌面项目。");return;}
+        if(!UI.Confirm("移除「"+t.Name+"」及指向它的规则？\n只移除分组引用，原文件会保留。"))return;
+        S.RemoveTab(b,t);Desk.Folders.Remove(t.Id);Changed(true);
+    }
+    public void Replace(State next){
+        next.Validate();Store.Snapshot(S,"恢复前");S=next;
+        Desk.Folders.Clear();Desk.Queries.Clear();Desk.Back.Clear();Desk.Forward.Clear();Desk.Revealed=false;Desk.RevealOne=null;Desk.Hidden=false;Desk.Position();Changed(true);Hotkeys();
+        if(Running)UI.Later(SyncNativeIcons);
+    }
+    public void Privacy(){
+        S.Private=!S.Private;Desk.Revealed=false;Desk.RevealOne=null;Changed();
+        if(Running)Desk.Banner(S.Private?"已开启隐私遮罩":"已关闭隐私遮罩");
+    }
+    void SetupTray(){
+        tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Win.Exe),Text="桌格 DeskGrid · 双击打开设置",Visible=!Program.Test};
+        tray.DoubleClick+=delegate{Show(0);};
+        var m=new Forms.ContextMenuStrip();tray.ContextMenuStrip=m;
+        m.Opening+=delegate{
+            m.Items.Clear();
+            Action<string,Action> add=(label,run)=>m.Items.Add(label,null,delegate{UI.Later(run);});
+            add("打开桌格设置",()=>Show(0));
+            if(Running){
+                add("快速查看     "+KeyName(0),()=>Desk.Peek(!Desk.IsPeek));
+                add("搜索项目     "+KeyName(6),()=>Desk.Find());
+                add(Desk.Hidden?"显示分组":"隐藏分组",()=>Desk.Toggle());
+                add(S.Private?"关闭隐私模式":"开启隐私模式",Privacy);
+                m.Items.Add(new Forms.ToolStripSeparator());
+                add("绘制分组     "+KeyName(2),()=>Desk.Draw());
+                add("添加文件夹入口",()=>Create(true));
+                foreach(Page p in S.Pages)add((p.Id==S.Current?"✓   ":"      ")+p.Name,delegate{S.Current=p.Id;Desk.Hidden=false;Changed();});
+                add("刷新桌面",Scan);
+            }
+            m.Items.Add(new Forms.ToolStripSeparator());
+            add(Running?"暂停并还原系统图标":"启用桌面分区",delegate{if(Running)Pause();else Enable();});
+            add("退出桌格",Quit);
+        };
+    }
+    public void Hotkeys(){
+        if(messages==null)return;Conflicts="";
+        for(int i=0;i<S.Shortcuts.Length;i++)Win.UnregisterHotKey(messages.Handle,130+i);
+        for(int i=0;i<S.Shortcuts.Length;i++){
+            if(Running&&S.Hotkeys&&S.Shortcuts[i]!=0&&!Win.RegisterHotKey(messages.Handle,130+i,0x4003,(uint)S.Shortcuts[i]))
+                Conflicts+=hotNames[i]+"  ";
+        }
+    }
+    IntPtr Handle(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){
+        if(msg==0x312&&Running){
+            handled=true;
+            switch(w.ToInt32()-130){
+                case 0:Desk.Peek(!Desk.IsPeek);break;
+                case 1:Desk.Toggle();break;
+                case 2:Desk.Draw();break;
+                case 3:Switch(-1);break;
+                case 4:Switch(1);break;
+                case 5:Privacy();break;
+                case 6:Desk.Find();break;
+            }
+        }
+        return IntPtr.Zero;
+    }
+    public void Quit(){if(Copies>0){UI.Error("正在复制文件，请在复制完成后退出。");return;}Cleanup();Application.Current.Shutdown();}
+    public void Cleanup(){
+        if(Closing)return;Closing=true;tick.Stop();refresh.Stop();
+        LoginFrame.Close();
+        Win.NativeIcons(false);
+        if(save.IsEnabled)Flush();StopWatch();
+        if(messages!=null){Running=false;Hotkeys();messages.Dispose();messages=null;}
+        if(SetupSignal!=null)SetupSignal.Dispose();
+        if(PauseSignal!=null)PauseSignal.Dispose();
+        if(tray!=null){tray.Visible=false;tray.Dispose();}
+        SystemEvents.DisplaySettingsChanged-=ScreenChanged;
+    }
+}
+}
