@@ -14,3 +14,11 @@
 !/installer/
 /installer/*
 !/installer/DeskGrid.nsi
+!/docs/
+/docs/*
+!/docs/.nojekyll
+!/docs/DeskGrid-2.1.0-zh-CN.mp4
+!/docs/DeskGrid.zh-CN.srt
+!/docs/index.html
+!/docs/icon.svg
+!/docs/poster.jpg
