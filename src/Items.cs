@@ -196,7 +196,7 @@ partial class GroupView {
         UI.Item(m,paths.Length>1?"打开此项目":"打开",()=>Launch(entry),null,"\uE8E5");
         if(entry.Dir){
             UI.Item(m,"添加为文件夹入口",()=>app.Create(true,null,null,entry.Path));
-            UI.Item(m,"在资源管理器中打开",()=>Win.Open(entry.Path));
+            if(Portal)UI.Item(m,"在资源管理器中打开",()=>Win.Open(entry.Path));
         }
         NewItems.Add(m,board,tab,Portal?Folder:null);
         UI.Item(m,"打开所在位置",()=>Win.Locate(entry.Path));
@@ -207,7 +207,7 @@ partial class GroupView {
         foreach(var t in app.S.Manual)UI.Item(move,app.S.Label(t),delegate{app.S.Pin(t,paths);app.Changed();});
         if(!Portal&&paths.Any(p=>tab.Pins.Contains(p)))
             UI.Item(m,"取消固定并按规则归类",delegate{tab.Pins.RemoveAll(p=>paths.Contains(p));app.Changed();});
-        if(!entry.Dir&&entry.Ext!=""&&!Portal)UI.Item(m,"将 "+entry.Ext+" 自动归入此标签",delegate{
+        if(paths.Length<=1&&!entry.Dir&&entry.Ext!=""&&!Portal)UI.Item(m,"将 "+entry.Ext+" 自动归入此标签",delegate{
             app.S.Rules.Insert(0,new Rule{Value=entry.Ext,To=tab.Id});app.Changed();
         });
         UI.Sep(m);
@@ -230,10 +230,11 @@ partial class GroupView {
         UI.Sep(m);
         UI.Item(m,"重命名",Rename,null,"\uE8AC");
         if(Portal){
-            var copyTip=UI.Item(m,"Ctrl + 拖入文件可复制到此处");copyTip.IsEnabled=false;
-            UI.Item(m,"离开桌面后返回起始文件夹",delegate{b.ResetFolder=!b.ResetFolder;app.Changed();},b.ResetFolder);
-            UI.Item(m,"搜索子文件夹",delegate{app.S.DeepSearch=!app.S.DeepSearch;app.Changed();},app.S.DeepSearch);
-            UI.Item(m,"更换起始文件夹",delegate{
+            var folder=UI.Item(m,"文件夹选项");
+            folder.ToolTip="按住 Ctrl 拖入文件可复制到此处";
+            UI.Item(folder,"离开桌面后返回起始文件夹",delegate{b.ResetFolder=!b.ResetFolder;app.Changed();},b.ResetFolder);
+            UI.Item(folder,"搜索子文件夹",delegate{app.S.DeepSearch=!app.S.DeepSearch;app.Changed();},app.S.DeepSearch);
+            UI.Item(folder,"更换起始文件夹…",delegate{
                 var dir=Win.PickFolder();if(dir==null)return;tab.Folder=dir;board.Folders.Remove(tab.Id);HistoryStack(false).Clear();HistoryStack(true).Clear();app.Changed(true);
             });
         }
@@ -242,7 +243,7 @@ partial class GroupView {
         UI.Item(tabs,"添加文件夹入口",()=>app.Create(true,b));
         if(b.Tabs.Count>1){
             UI.Item(tabs,"拆分为独立分组",delegate{var target=app.NewBox(tab.Name,"",null);target.Tabs.Clear();Transfer(target);});
-            UI.Item(tabs,"将此标签移到最前",delegate{b.Tabs.Remove(tab);b.Tabs.Insert(0,tab);b.Selected=0;app.Changed();});
+            if(b.Tabs[0]!=tab)UI.Item(tabs,"将此标签移到最前",delegate{b.Tabs.Remove(tab);b.Tabs.Insert(0,tab);b.Selected=0;app.Changed();});
             UI.Sep(tabs);
             foreach(var other in b.Tabs)UI.Item(tabs,other.Name,()=>Select(other),other==tab);
         }
@@ -261,18 +262,23 @@ partial class GroupView {
             }
         });
         UI.Item(m,"分组外观与图标",()=>Editor.Appearance(app,b),null,"\uE790");
-        UI.Item(m,"列表视图",delegate{b.List=!b.List;app.Changed();},b.List);
         UI.Item(m,"悬停展开，移开收起",delegate{b.Hover=!b.Hover;b.Fold=false;app.Changed();},b.Hover);
         if(Hover)HoverSettings.AddMenu(m,app,b);
         UI.Item(m,"锁定位置与大小",delegate{b.Locked=!b.Locked;app.Changed();},b.Locked);
-        UI.Item(m,"此分组单独遮罩",delegate{b.Private=!b.Private;board.Revealed=false;board.RevealOne=null;app.Changed();},b.Private);
-        UI.Item(m,"快速隐藏时保留",delegate{b.Keep=!b.Keep;app.Changed();},b.Keep);
-        var pages=UI.Item(m,"移至桌面页");
-        UI.Item(pages,"所有页面显示",delegate{b.Sticky=!b.Sticky;app.Changed();},b.Sticky);
-        foreach(Page page in app.S.Pages)UI.Item(pages,page.Name,delegate{b.Page=page.Id;b.Sticky=false;app.Changed();},!b.Sticky&&b.Page==page.Id);
+        var view=UI.Item(m,"显示选项");
+        UI.Item(view,"列表视图",delegate{b.List=!b.List;app.Changed();},b.List);
+        UI.Item(view,"此分组单独遮罩",delegate{b.Private=!b.Private;board.Revealed=false;board.RevealOne=null;app.Changed();},b.Private);
+        UI.Item(view,"快速隐藏时保留",delegate{b.Keep=!b.Keep;app.Changed();},b.Keep);
+        if(app.S.Pages.Count>1||b.Sticky){
+            var pages=UI.Item(m,"移至桌面页");
+            UI.Item(pages,"所有页面显示",delegate{b.Sticky=!b.Sticky;app.Changed();},b.Sticky);
+            foreach(Page page in app.S.Pages)UI.Item(pages,page.Name,delegate{
+                if(!b.Sticky&&b.Page==page.Id)return;
+                b.Page=page.Id;b.Sticky=false;app.Changed();
+            },!b.Sticky&&b.Page==page.Id);
+        }
         UI.Sep(m);
-        UI.Item(m,"刷新",app.Scan,null,"\uE72C");
-        UI.Item(m,"桌格设置",()=>app.Show(0),null,"\uE713");
+        if(Portal)UI.Item(m,"刷新文件夹",Refresh,null,"\uE72C");
         UI.Item(m,b.Tabs.Count>1?"移除此标签…":"移除此分组…",()=>app.Delete(b,tab));return m;
     }
 }

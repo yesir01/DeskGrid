@@ -267,16 +267,21 @@ partial class Board:Window {
         UI.Item(m,"打开桌面文件夹",()=>Win.Open(App.Roots.First()));
         UI.Item(m,"打开回收站",()=>Process.Start("explorer.exe","shell:RecycleBinFolder"));
         UI.Sep(m);
-        var pages=UI.Item(m,"桌面页");
-        foreach(Page p in S.Pages)UI.Item(pages,p.Name,delegate{S.Current=p.Id;Hidden=false;App.Changed();},S.Current==p.Id);
-        UI.Item(pages,"新建桌面页…",App.AddPage);
+        if(S.Pages.Count>1){
+            var pages=UI.Item(m,"切换桌面页");
+            foreach(Page p in S.Pages)UI.Item(pages,p.Name,delegate{
+                if(S.Current==p.Id&&!Hidden)return;
+                S.Current=p.Id;Hidden=false;App.Changed();
+            },S.Current==p.Id);
+            UI.Sep(pages);UI.Item(pages,"新建桌面页…",App.AddPage);
+        }
         UI.Item(m,"查找项目",Find,null,"\uE721");
-        UI.Item(m,"刷新",App.Scan,null,"\uE72C");
+        UI.Item(m,"刷新",App.Scan,null,"\uE72C").InputGestureText="F5";
         UI.Item(m,Hidden?"显示分组":"隐藏分组",Toggle);
         UI.Item(m,"隐私模式",App.Privacy,S.Private);
         UI.Item(m,"锁定布局",delegate{S.Lock=!S.Lock;App.Changed();},S.Lock);
         UI.Sep(m);UI.Item(m,"桌格设置",()=>App.Show(0),null,"\uE713");
-        UI.Item(m,"暂停并还原系统图标",App.Pause);return m;
+        return m;
     }
     public void Reveal(){if(S.RevealMode!=0){Banner(S.RevealMode==1?"悬停查看分组":"已设置为始终遮罩，请从设置关闭");return;}Activate();Revealed=true;Render();}
     public void Find(){

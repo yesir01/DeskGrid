@@ -15,7 +15,7 @@ using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("桌格 DeskGrid")]
 [assembly:AssemblyDescription("Windows 桌面分区与文件夹入口")]
-[assembly:AssemblyVersion("2.0.0.0")]
+[assembly:AssemblyVersion("2.1.0.0")]
 namespace DeskGrid {
 static class Program {
     internal static bool Test,Login;
@@ -32,6 +32,11 @@ static class Program {
             return 0;
         }
         Test=args.Length==1&&args[0]=="--verify";
+#if VERIFY
+        if(!Test)return 2;
+#else
+        if(Test)return 2;
+#endif
         Login=args.Length==1&&args[0]=="--login";
         if(Test)Store.Home=Path.Combine(Path.GetDirectoryName(Win.Exe),"checks","run-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         Hub h=null;bool owner=false;
@@ -47,7 +52,9 @@ static class Program {
                     Win.PrepareRecovery();
                 }
                 var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+#if VERIFY
                 if(Test){UI.Theme();return Verification.Run(app);}
+#endif
                 h=new Hub();
                 var initial=h.ReadFiles();
                 UI.Theme();
@@ -82,6 +89,7 @@ class Hub {
     public State S;
     public Board Desk;
     public Center Settings;
+    internal readonly ReleaseCheck Releases=new ReleaseCheck();
     public IconBank Icons=new IconBank();
     public EventWaitHandle Signal,PauseSignal,SetupSignal;
     public bool Running,Closing;
@@ -291,13 +299,14 @@ class Hub {
     }
     public void Show(int index){
         if(Desk!=null&&Desk.IsPeek)Desk.Peek(false);
-        if(Settings==null)Settings=new Center(this);
-        Settings.Go(index);
+        if(Settings==null)Settings=new Center(this,index);
+        else Settings.Go(index);
         if(Program.Test){Settings.Opacity=0;Settings.ShowActivated=false;Settings.ShowInTaskbar=false;}
         Settings.Show();Settings.WindowState=WindowState.Normal;if(!Program.Test)Settings.Activate();
     }
     public void Switch(int step){
         int n=S.Pages.Count;
+        if(n<2)return;
         S.Current=S.Pages[(S.Pages.IndexOf(S.Active)+n+step)%n].Id;Desk.Hidden=false;Changed();Desk.Banner(S.Active.Name);
     }
     public void AddPage(){
@@ -333,28 +342,32 @@ class Hub {
         if(Running)Desk.Banner(S.Private?"已开启隐私遮罩":"已关闭隐私遮罩");
     }
     void SetupTray(){
-        tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Win.Exe),Text="桌格 DeskGrid · 双击打开设置",Visible=!Program.Test};
+        if(Program.Test)return;
+        tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Win.Exe),Text="桌格 DeskGrid · 双击打开设置",Visible=true};
         tray.DoubleClick+=delegate{Show(0);};
-        var m=new Forms.ContextMenuStrip();tray.ContextMenuStrip=m;
-        m.Opening+=delegate{
-            m.Items.Clear();
-            Action<string,Action> add=(label,run)=>m.Items.Add(label,null,delegate{UI.Later(run);});
-            add("打开桌格设置",()=>Show(0));
-            if(Running){
-                add("快速查看     "+KeyName(0),()=>Desk.Peek(!Desk.IsPeek));
-                add("搜索项目     "+KeyName(6),()=>Desk.Find());
-                add(Desk.Hidden?"显示分组":"隐藏分组",()=>Desk.Toggle());
-                add(S.Private?"关闭隐私模式":"开启隐私模式",Privacy);
-                m.Items.Add(new Forms.ToolStripSeparator());
-                add("绘制分组     "+KeyName(2),()=>Desk.Draw());
-                add("添加文件夹入口",()=>Create(true));
-                foreach(Page p in S.Pages)add((p.Id==S.Current?"✓   ":"      ")+p.Name,delegate{S.Current=p.Id;Desk.Hidden=false;Changed();});
-                add("刷新桌面",Scan);
-            }
-            m.Items.Add(new Forms.ToolStripSeparator());
-            add(Running?"暂停并还原系统图标":"启用桌面分区",delegate{if(Running)Pause();else Enable();});
-            add("退出桌格",Quit);
-        };
+        var menu=new Forms.ContextMenuStrip{ShowImageMargin=false};
+        tray.ContextMenuStrip=menu;
+        menu.Opening+=delegate(object sender,System.ComponentModel.CancelEventArgs e){FillTray(menu);e.Cancel=false;};
+    }
+    void TrayCommand(Forms.ContextMenuStrip menu,string title,Action run,int key=-1){
+        var item=new Forms.ToolStripMenuItem(title,null,delegate{UI.Later(run);});
+        if(key>=0&&Running&&S.Hotkeys&&S.Shortcuts[key]!=0&&!Conflicts.Contains(hotNames[key]))
+            item.ShortcutKeyDisplayString=KeyName(key).Replace(" + ","+");
+        menu.Items.Add(item);
+    }
+    internal void FillTray(Forms.ContextMenuStrip menu){
+        while(menu.Items.Count>0){var old=menu.Items[0];menu.Items.RemoveAt(0);old.Dispose();}
+        TrayCommand(menu,"打开桌格设置",()=>Show(0));
+        if(Running){
+            menu.Items.Add(new Forms.ToolStripSeparator());
+            TrayCommand(menu,Desk.IsPeek?"退出快速查看":"快速查看",()=>Desk.Peek(!Desk.IsPeek),0);
+            TrayCommand(menu,"查找项目",Desk.Find,6);
+            TrayCommand(menu,Desk.Hidden?"显示分组":"隐藏分组",Desk.Toggle,1);
+            TrayCommand(menu,S.Private?"关闭隐私模式":"开启隐私模式",Privacy,5);
+        }
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        TrayCommand(menu,Running?"暂停分区":"启用桌面分区",delegate{if(Running)Pause();else Enable();});
+        TrayCommand(menu,"退出桌格",Quit);
     }
     public void Hotkeys(){
         if(messages==null)return;Conflicts="";
@@ -388,7 +401,9 @@ class Hub {
         if(messages!=null){Running=false;Hotkeys();messages.Dispose();messages=null;}
         if(SetupSignal!=null)SetupSignal.Dispose();
         if(PauseSignal!=null)PauseSignal.Dispose();
-        if(tray!=null){tray.Visible=false;tray.Dispose();}
+        if(tray!=null){
+            tray.Visible=false;tray.ContextMenuStrip.Dispose();tray.Icon.Dispose();tray.Dispose();
+        }
         SystemEvents.DisplaySettingsChanged-=ScreenChanged;
     }
 }

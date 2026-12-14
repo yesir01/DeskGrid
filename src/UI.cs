@@ -100,7 +100,9 @@ static class UI {
         var sc=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         var sheet=new Border{Child=Column(header,sc,bar.Margin(0,22)),Padding=new Thickness(24,22,24,22),Background=Brushes.White};
         w.Content=sheet;w.SourceInitialized+=delegate{if(Frost.Acrylic(w))sheet.Background=Paint("#F9FAFF",.74);};
+#if VERIFY
         if(Program.Test)Verification.PrepareDialog(w);
+#endif
         return w.ShowDialog()==true;
     }
     public static string Ask(string title,string initial,Window owner=null){

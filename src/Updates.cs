@@ -17,6 +17,7 @@ static class Updates {
     internal const string Web="https://github.com/"+Project+"/releases";
     internal static string VersionText{get{return typeof(Updates).Assembly.GetName().Version.ToString(3);}}
     internal class Asset {
+        internal string Version;
         public string name{get;set;}
         public long size{get;set;}
         public string digest{get;set;}
@@ -40,6 +41,7 @@ static class Updates {
            asset.browser_download_url!=Web+"/download/"+r.tag_name+"/"+name||
            !Regex.IsMatch(asset.digest??"",@"\Asha256:[0-9a-fA-F]{64}\z"))
             throw new InvalidDataException("发布页缺少可验证的 x64 安装包，请稍后再试。");
+        asset.Version=version;
         return asset;
     }
     static HttpWebResponse Open(string url,bool download){
@@ -105,43 +107,111 @@ static class Updates {
             File.Move(temp,target);return target;
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    internal static Button MakeButton(Center owner,Hub app){
-        var btn=UI.Btn("",null);
-        var text=UI.Text("检查更新",12,UI.Blue,true);
-        btn.Name="CheckUpdates";
-        btn.Background=UI.Paint("#EAEDFF");btn.Padding=new Thickness(8,3,8,3);btn.MinHeight=27;
-        btn.Content=UI.Row(UI.Glyph("\uE895",13,UI.Blue).Margin(0,0,7),text);
-        btn.ToolTip="从 GitHub 检查正式版更新  ·  当前 "+VersionText;
-        btn.Click+=async delegate{
-            if(Program.Test||!btn.IsEnabled)return;
-            btn.IsEnabled=false;text.Text="正在检查…";
-            try{
-                string json=await Task.Run(()=>Latest());
-                if(!owner.IsVisible||app.Closing)return;
-                string version;var asset=Parse(json,new Version(VersionText),out version);
-                if(asset==null){MessageBox.Show(owner,"你正在使用最新版本  "+VersionText,"桌格更新",MessageBoxButton.OK,MessageBoxImage.Information);return;}
-                var details=UI.Stack(UI.Text("当前版本  "+VersionText+"     →     新版本  "+version,14,UI.Ink,true),
-                    UI.Para("从 GitHub 的 "+Project+" 下载 x64 安装包。校验通过后会自动重启桌格，保留分组与设置。").Margin(0,12,0,6));
-                if(!UI.Dialog("发现桌格 "+version,details,()=>true,owner,450,"下载并更新"))return;
-                text.Text="下载中 0%";
-                string file=await Task.Run(()=>Fetch(asset,p=>owner.Dispatcher.BeginInvoke(new Action(()=>text.Text="下载中 "+p+"%"))));
-                if(!owner.IsVisible||app.Closing)return;
-                if(app.Copies>0)throw new IOException("请等文件操作结束后再更新。");
-                using(var read=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                    if(!Valid(read,asset))throw new InvalidDataException("下载文件已变化，已取消更新。");
-                    var process=Process.Start(new ProcessStartInfo(file,"/UPDATE /D="+Path.GetDirectoryName(Win.Exe)){
-                        UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(file)});
-                    if(process==null)throw new IOException("无法启动安装程序。");
-                    process.Dispose();
-                }
-            }catch(Exception ex){
-                if(!owner.IsVisible||app.Closing)return;
-                string message=ex is WebException?"无法从 GitHub 获取版本或安装包，请检查网络后重试。":ex.Message;
-                if(MessageBox.Show(owner,message+"\n\n是否打开 GitHub 发布页？","桌格更新",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)
-                    UI.Try(()=>Process.Start(new ProcessStartInfo(Web){UseShellExecute=true}));
-            }finally{text.Text="检查更新";btn.IsEnabled=true;}
-        };
-        return btn;
+}
+
+// Called from the WPF dispatcher. Opening a second window or clicking the
+// version label while a check is in progress reuses the same network request.
+sealed class ReleaseCheck {
+    readonly Func<string> read;
+    Task<Updates.Asset> request;
+    DateTime nextCheck;
+    internal ReleaseCheck(Func<string> source=null){read=source??Updates.Latest;}
+    internal Task<Updates.Asset> Check(bool manual){
+        if(request!=null&&(!request.IsCompleted||(!manual&&DateTime.UtcNow<nextCheck)))return request;
+        request=Read();
+        return request;
+    }
+    async Task<Updates.Asset> Read(){
+        try{
+            var asset=await Task.Run(delegate{
+                string version;
+                return Updates.Parse(read(),new Version(Updates.VersionText),out version);
+            });
+            nextCheck=DateTime.UtcNow.AddHours(6);
+            return asset;
+        }catch{
+            nextCheck=DateTime.UtcNow.AddMinutes(15);
+            throw;
+        }
+    }
+}
+
+sealed class UpdateControls {
+    readonly Center owner;
+    readonly Hub app;
+    readonly TextBlock text,versionText;
+    internal readonly Button Badge,VersionButton;
+    bool busy;
+    string Caption{get{return "DeskGrid   "+Updates.VersionText+"   ·   x64";}}
+    internal UpdateControls(Center window,Hub hub){
+        owner=window;app=hub;
+        text=UI.Text("",12,UI.White,true);
+        Badge=UI.Btn("",null,true);
+        Badge.Name="AvailableUpdate";Badge.Visibility=Visibility.Collapsed;
+        Badge.Padding=new Thickness(7,5,7,5);Badge.MinHeight=29;
+        Badge.Content=UI.Row(UI.Glyph("\uE896",13,UI.White).Margin(0,0,7),text);
+        Badge.ToolTip="查看并安装 GitHub 正式版";
+        versionText=UI.Text(Caption,11,UI.Muted);
+        VersionButton=UI.Btn("",null);
+        VersionButton.Name="VersionInfo";VersionButton.Content=versionText;
+        VersionButton.ToolTip="单击检查更新";VersionButton.Background=System.Windows.Media.Brushes.Transparent;
+        VersionButton.Padding=new Thickness(7,4,7,4);VersionButton.MinHeight=25;
+        System.Windows.Automation.AutomationProperties.SetName(VersionButton,Caption+"，单击检查更新");
+        if(Program.Test)return;
+        VersionButton.Click+=delegate{Check(true);};
+        Badge.Click+=delegate{Check(true);};
+        owner.Activated+=delegate{if(owner.IsLoaded)Check(false);};
+        owner.Loaded+=delegate{Check(false);};
+    }
+    internal void ShowOffer(Updates.Asset asset){
+        text.Text=asset==null?"":"更新到 "+asset.Version;
+        Badge.Visibility=asset==null?Visibility.Collapsed:Visibility.Visible;
+        System.Windows.Automation.AutomationProperties.SetName(Badge,text.Text);
+    }
+    async void Check(bool manual){
+        if(busy||app.Closing||!owner.IsVisible)return;
+        if(manual){
+            busy=true;Badge.IsEnabled=VersionButton.IsEnabled=false;
+            if(Badge.Visibility==Visibility.Visible)text.Text="正在检查…";
+            else versionText.Text="正在检查…";
+        }
+        Updates.Asset asset=null;
+        try{
+            asset=await app.Releases.Check(manual);
+            if(!owner.IsVisible||app.Closing||(!manual&&busy))return;
+            ShowOffer(asset);
+            if(!manual)return;
+            if(asset==null){
+                MessageBox.Show(owner,"你正在使用最新版本  "+Updates.VersionText,"桌格更新",MessageBoxButton.OK,MessageBoxImage.Information);
+                return;
+            }
+            string version=asset.Version;
+            var details=UI.Stack(UI.Text("当前版本  "+Updates.VersionText+"     →     新版本  "+version,14,UI.Ink,true),
+                UI.Para("从 GitHub 的 "+Updates.Project+" 下载 x64 安装包。校验通过后会自动重启桌格，保留分组与设置。").Margin(0,12,0,6));
+            if(!UI.Dialog("发现桌格 "+version,details,()=>true,owner,450,"下载并更新"))return;
+            text.Text="下载中 0%";
+            string file=await Task.Run(()=>Updates.Fetch(asset,p=>owner.Dispatcher.BeginInvoke(new Action(()=>text.Text="下载中 "+p+"%"))));
+            if(!owner.IsVisible||app.Closing)return;
+            if(app.Copies>0)throw new IOException("请等文件操作结束后再更新。");
+            using(var read=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                if(!Updates.Valid(read,asset))throw new InvalidDataException("下载文件已变化，已取消更新。");
+                var process=Process.Start(new ProcessStartInfo(file,"/UPDATE /D="+Path.GetDirectoryName(Win.Exe)){
+                    UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(file)});
+                if(process==null)throw new IOException("无法启动安装程序。");
+                process.Dispose();
+            }
+        }catch(Exception ex){
+            if(!owner.IsVisible||app.Closing)return;
+            if(!manual){if(!busy)ShowOffer(null);return;}
+            string message=ex is WebException?"无法连接 GitHub，请检查网络后重试。":ex.Message;
+            if(MessageBox.Show(owner,message+"\n\n是否打开 GitHub 发布页？","桌格更新",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)
+                UI.Try(()=>Process.Start(new ProcessStartInfo(Updates.Web){UseShellExecute=true}));
+        }finally{
+            if(manual){
+                busy=false;Badge.IsEnabled=VersionButton.IsEnabled=true;
+                versionText.Text=Caption;ShowOffer(asset);
+            }
+        }
     }
 }
 }

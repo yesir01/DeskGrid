@@ -79,7 +79,7 @@ static partial class Win {
     }
     // Verification substitutes a private state for task registration. It never
     // adds, updates or removes scheduled tasks from a test instance.
-    internal static bool TestLoginEnabled,TestSchedulerUnavailable;
+    internal static bool TestLoginEnabled,TestSchedulerUnavailable=false;
     static bool Scheduled(bool? enable){
         if(Program.Test){
             if(TestSchedulerUnavailable)throw new IOException("Test scheduler unavailable");

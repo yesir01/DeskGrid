@@ -138,11 +138,13 @@ static partial class Verification {
         h.S=s=Store.Read(Store.FileName+".bak");h.Bind();desk.Chosen.Clear();desk.Render();Drain();
         Check(!s.Private&&s.Groups[0].X==x1,"layout backup recovers positions");
         var center=new Center(h);h.Settings=center;HideTestWindow(center);Drain();
+        MenuScopeChecks(h);
         UpdateChecks(center);
         report.Add("Windows DWM settings backdrop accepted = "+center.AcrylicActive);
         for(int i=0;i<6;i++){
             center.Go(i);Drain(60);
             if(i==3)HoverControls(center,h);
+            if(i==3||i==5)Check(Descend<CheckBox>(center).Count(c=>object.Equals(c.Content,"启用全局快捷键"))==(i==5?1:0),"one home for global hotkey setting "+i);
             var contents=(FrameworkElement)center.Content;
             Render(contents,"settings-"+i,(int)contents.ActualWidth,(int)contents.ActualHeight);
             Check(contents.ActualWidth>770&&contents.ActualHeight>420,"render settings section "+i);
@@ -158,6 +160,10 @@ static partial class Verification {
         var t=new Shelf{Name="常用资料",Folder=portal};s.Groups[2].Tabs.Add(t);s.Groups[2].Selected=1;
         desk.Render();Drain(400);Render(desk.Layer,"portal",(int)desk.Width,(int)desk.Height);
         Check(Entry.Read(portal).Count()==5&&s.Groups[2].Tab==t,"folder portal and active tab");
+        var portalView=desk.Layer.Children.OfType<GroupView>().First(v=>v.Group.Tab==t);
+        var options=portalView.BuildGroupMenu().Items.OfType<MenuItem>();
+        Check(options.Any(i=>object.Equals(i.Header,"刷新文件夹"))&&options.Any(i=>object.Equals(i.Header,"文件夹选项")),"portal has local refresh and grouped options");
+        Check(portalView.BuildItemMenu(new Entry(Path.Combine(portal,"子文件夹"))).Items.OfType<MenuItem>().Any(i=>object.Equals(i.Header,"在资源管理器中打开")),"portal keeps the distinct external open action");
         desk.Queries[t.Id]="*.pdf";desk.Render();Drain();
         Check(Entry.Read(portal).Count(a=>Rule.MatchText(a.Name,desk.Queries[t.Id]))==1,"portal filter");
         s.Private=true;desk.Render();Drain();Render(desk.Layer,"privacy",(int)desk.Width,(int)desk.Height);

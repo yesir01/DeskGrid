@@ -20,6 +20,7 @@ class Center:Window {
     State S{get{return app.S;}}
     int section;
     StackPanel main,nav;
+    internal readonly UpdateControls UpdateUI;
     Border signal;
     ScrollViewer scroll;
     DockPanel layout;
@@ -27,21 +28,22 @@ class Center:Window {
     string[] glyphs={"\uE80F","\uECA5","\uE8F1","\uE790","\uE81C","\uE765"};
     string[] sub={"管理桌面文件、快捷方式和文件夹入口","拖动分组标题改变位置，拖动右下角调整大小","从上到下匹配，手动固定的项目优先","自定义分组样式、桌面手势和运行方式","保存分组、规则和文件引用，随时恢复布局","在任意窗口快速访问桌面分区"};
     TextBlock total,groups,pages;
-    public Center(Hub h){
+    public Center(Hub h,int initial=0){
         app=h;UI.WindowStyleFor(this,"桌格  DeskGrid",Math.Min(942,Win.Work.Width-28),Math.Min(693,Win.Work.Height-28));
         MinWidth=800;MinHeight=526;
-        var logo=new System.Drawing.Icon(System.Drawing.Icon.ExtractAssociatedIcon(Win.Exe),64,64);
-        try{Icon=Imaging.CreateBitmapSourceFromHIcon(logo.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());}finally{logo.Dispose();}
+        using(var original=System.Drawing.Icon.ExtractAssociatedIcon(Win.Exe))
+        using(var logo=new System.Drawing.Icon(original,64,64))
+            Icon=Imaging.CreateBitmapSourceFromHIcon(logo.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
         var mark=new Image{Source=Icon,Width=36,Height=36};
         var name=UI.Stack(UI.Text("桌格",19,UI.Ink,true),UI.Text("DeskGrid",11,UI.Muted,true));
-        var brand=UI.Row(mark.Margin(4,0,12),name).Margin(6,12,0,7);
-        var checkUpdate=Updates.MakeButton(this,app).Margin(5,0,5,5);
+        var brand=UI.Row(mark.Margin(4,0,12),name).Margin(6,12,0,15);
+        UpdateUI=new UpdateControls(this,app);
+        var checkUpdate=UpdateUI.Badge.Margin(5,0,5,6);
         nav=UI.Stack();
         signal=new Border{Background=UI.Paint("#F5F7FC"),CornerRadius=new CornerRadius(10),Padding=new Thickness(12)};
-        var footer=UI.Stack(signal,UI.Btn("退出桌格",app.Quit,false,"\uE7E8").Margin(0,10,0,6),UI.Text("DeskGrid   "+Updates.VersionText+"   ·   x64",11,UI.Muted).Margin(7,6));
-        var side=new Border{Background=Brushes.White,Width=193,Padding=new Thickness(14,16,14,20),BorderBrush=UI.Paint(UI.Line),BorderThickness=new Thickness(0,0,1,0),Child=UI.Column(UI.Stack(brand,checkUpdate,nav),null,footer)};
-        DockPanel.SetDock(footer,Dock.Bottom);
-        var sidePanel=(DockPanel)side.Child;sidePanel.LastChildFill=false;
+        var footer=UI.Stack(signal,UI.Btn("退出桌格",app.Quit,false,"\uE7E8").Margin(0,10,0,6),UpdateUI.VersionButton);
+        var links=new ScrollViewer{Content=nav,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        var side=new Border{Background=Brushes.White,Width=193,Padding=new Thickness(14,16,14,20),BorderBrush=UI.Paint(UI.Line),BorderThickness=new Thickness(0,0,1,0),Child=UI.Column(UI.Stack(brand,checkUpdate),links,footer)};
         main=UI.Stack();
         scroll=new ScrollViewer{Content=main,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=new Thickness(28,24,25,18)};
         layout=UI.Dock(side,scroll);layout.Background=Background;Content=layout;
@@ -54,7 +56,7 @@ class Center:Window {
         };
         Closed+=delegate{app.Settings=null;if(!app.Running&&!Program.Test&&!app.Closing)app.Quit();};
         PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(e.Key==Key.Escape)Close();};
-        Go(0);
+        Go(initial);
     }
     public void Go(int i){section=i;Rebuild();scroll.ScrollToTop();}
     public void Counts(){
@@ -78,7 +80,7 @@ class Center:Window {
             if(app.Running)app.Pause();
             else{app.Enable();if(!Program.Test)Close();}
         },!app.Running,app.Running?"\uE769":"\uE768");
-        Add(UI.Dock(null,UI.Stack(UI.Text(titles[section],23,UI.Ink,true),UI.Para(sub[section])),action).Margin(0,0,0,14));
+        Add(UI.Dock(null,UI.Stack(UI.Text(titles[section],23,UI.Ink,true),UI.Para(sub[section])),section==0||!app.Running?action:null).Margin(0,0,0,14));
         if(app.Status!="")Add(UI.Card(UI.Para(app.Status)));
         switch(section){case 0:Home();break;case 1:Groups();break;case 2:Rules();break;case 3:Options();break;case 4:Backups();break;case 5:Shortcuts();break;}
     }
@@ -89,12 +91,15 @@ class Center:Window {
         var cv=new Canvas{Width=340,Height=196,ClipToBounds=true};
         Rect work=Win.Work;
         foreach(Box b in s.Visible){
-            double w=b.W/work.Width*340,h=(b.Fold?40:b.H)/work.Height*196;
+            bool compact=b.Fold||b.Hover||s.AllHover;
+            double w=b.W/work.Width*340,h=(compact?Box.HeaderHeight:b.H)/work.Height*196;
             var mini=new Canvas{Width=w,Height=h,ClipToBounds=true};
-            var t=new Border{Background=Material.Background(b),BorderBrush=UI.Paint("#FFFFFF",.32),BorderThickness=new Thickness(1),Width=w,Height=h,CornerRadius=new CornerRadius(6),Child=mini};
+            var t=new Border{Background=Material.Background(b),BorderBrush=UI.Paint("#FFFFFF",.32),BorderThickness=new Thickness(1),Width=w,Height=h,CornerRadius=new CornerRadius(compact?3:6),Child=mini};
             Canvas.SetLeft(t,(b.X-work.X)/work.Width*340);Canvas.SetTop(t,(b.Y-work.Y)/work.Height*196);
             cv.Children.Add(t);
-            var title=UI.Text(s.Private||b.Private?"•••":b.Tab.Name,10,UI.White,true);title.Width=Math.Max(0,w-12);Canvas.SetTop(title,5);Canvas.SetLeft(title,8);mini.Children.Add(title);
+            var title=UI.Text(s.Private||b.Private?"•••":b.Tab.Name,compact?Math.Max(4,Math.Min(10,(h-2)*.72)):10,UI.White,true);
+            title.Width=Math.Max(0,w-12);Canvas.SetTop(title,compact?0:5);Canvas.SetLeft(title,compact?5:8);mini.Children.Add(title);
+            if(compact)continue;
             for(int r=0;r<Math.Min(4,(int)((h-20)/25));r++){
                 for(int c=0;c<Math.Min(5,(int)((w-7)/23));c++){
                     if(r>1&&r+c>5)break;
@@ -117,17 +122,20 @@ class Center:Window {
             S.HideNative=v;app.Save();
             if(app.Running){app.Desk.Render();UI.Later(app.SyncNativeIcons);}
         });hide.FontWeight=FontWeights.SemiBold;
-        Add(UI.Card(UI.Stack(hide,UI.Para("暂停或退出后恢复原设置。登录时是否提前隐藏图标，可在“外观与操作 → 启动”中设置。"))));
-        var links=new UniformGrid{Columns=3};
-        links.Children.Add(Quick("\uE710","新建分组","拖入文件来固定",()=>app.Create(false)));
-        links.Children.Add(Quick("\uE8B7","文件夹入口","在桌面浏览目录",()=>app.Create(true)));
-        links.Children.Add(Quick("\uE8F1","自动整理",S.Rules.Count(r=>r.Enabled)+" 条规则已启用",()=>Go(2)));
-        Add(links);Add(UI.Para("右键可新建文件或文件夹，按住 Shift 右键打开 Windows 原生菜单。"));
+        Add(UI.Card(UI.Stack(hide,UI.Para("暂停或退出后恢复原设置。登录时的显示方式可在“外观与操作”中设置。"))));
+        var links=new UniformGrid{Columns=app.Running?3:2};
+        links.Children.Add(Quick(UI.Glyph("\uE710",20,UI.Blue),"新建分组","使用默认大小",()=>app.Create(false)));
+        links.Children.Add(Quick(UI.Glyph("\uE8B7",20,UI.Blue),"文件夹入口","在桌面浏览目录",()=>app.Create(true)));
+        if(app.Running){
+            var outline=new Rectangle{Width=19,Height=16,RadiusX=3,RadiusY=3,Stroke=UI.Paint(UI.Blue),StrokeThickness=1.5,StrokeDashArray=new DoubleCollection{3,1.5}};
+            links.Children.Add(Quick(outline,"绘制分组","拖出分组范围",delegate{Close();app.Desk.Draw();}));
+        }
+        Add(links);
         if(app.Missing>0)Add(UI.Para(app.Missing+" 个已固定的文件暂不可用，已为你保留引用。"));
     }
-    Button Quick(string glyph,string title,string line,Action click){
+    Button Quick(FrameworkElement glyph,string title,string line,Action click){
         var q=UI.Btn("",click);q.HorizontalContentAlignment=HorizontalAlignment.Left;q.Padding=new Thickness(13,15,8,15);q.Background=Brushes.White;q.BorderBrush=UI.Paint(UI.Line);q.BorderThickness=new Thickness(1);
-        q.Content=UI.Row(UI.Glyph(glyph,20,UI.Blue).Margin(0,0,12),UI.Stack(UI.Text(title,14,UI.Ink,true),UI.Text(line,11,UI.Muted).Margin(0,4)));return q.Margin(0,0,6,10);
+        q.Content=UI.Row(glyph.Margin(0,0,12),UI.Stack(UI.Text(title,14,UI.Ink,true),UI.Text(line,11,UI.Muted).Margin(0,4)));return q.Margin(0,0,6,10);
     }
     void Groups(){
         var select=UI.Choice(S.Pages.Select(p=>p.Name),S.Pages.IndexOf(S.Active),i=>{S.Current=S.Pages[i].Id;app.Desk.Hidden=false;app.Changed();});
@@ -140,6 +148,7 @@ class Center:Window {
             var old=S.Active;S.Pages.Remove(old);S.Current=S.Pages[0].Id;
             foreach(var b in S.Groups.Where(q=>q.Page==old.Id))b.Page=S.Current;app.Changed();
         });remove.IsEnabled=S.Pages.Count>1;
+        if(S.Pages.Count==1)remove.Visibility=Visibility.Collapsed;
         Add(UI.Dock(UI.Row(select,rename,remove,add.Margin(4)),UI.Row(),UI.Row(UI.Btn("文件夹入口",()=>app.Create(true)).Margin(0,0,6),UI.Btn("新建分组",()=>app.Create(false),true))).Margin(0,0,0,16));
         var presets=UI.Row();
         for(int i=0;i<3;i++){
@@ -175,8 +184,8 @@ class Center:Window {
         var dest=UI.Choice(lists.Select(t=>S.Label(t)),lists.FindIndex(t=>t.Id==S.Default),i=>{S.Default=lists[i].Id;app.Changed();});
         dest.MaxWidth=248;
         Add(UI.Dock(UI.Row(UI.Text("其余项目归入").Margin(0,0,12),dest),UI.Row(),UI.Btn("新建规则",()=>Editor.RuleDialog(app,new Rule()),true,"\uE710")).Margin(0,2,0,18));
-        foreach(var rule in S.Rules){
-            int i=S.Rules.IndexOf(rule);
+        for(int row=0;row<S.Rules.Count;row++){
+            int i=row;var rule=S.Rules[i];
             var check=UI.Check("",rule.Enabled,v=>{rule.Enabled=v;app.Changed();});check.ToolTip="启用或停用规则";
             var label=UI.Text((i+1).ToString("00")+"   "+rule.Kind,13,UI.Ink,true);
             var condition=UI.Text(rule.Value,12,UI.Muted);condition.ToolTip=rule.Value;
@@ -212,11 +221,17 @@ class Center:Window {
             UI.Dock(target,UI.Row(),UI.Btn("编辑外观",()=>Editor.Appearance(app,list[target.SelectedIndex]),false,"\uE790")).Margin(0,0,0,10),
             UI.Check("显示文件扩展名",S.ShowExt,v=>{S.ShowExt=v;app.Changed();}),
             UI.Check("单击打开项目",S.Single,v=>{S.Single=v;app.Save();}),
+            UI.Check("在文件夹入口中搜索子文件夹",S.DeepSearch,v=>{S.DeepSearch=v;app.Changed();})
+        )));
+        Section("悬停与收起");
+        Add(UI.Card(UI.Stack(
             UI.Check("全部分组在鼠标移开后收起",S.AllHover,v=>{S.AllHover=v;app.Changed();}),
             HoverSettings.Global(app).Margin(0,3,0,0),
-            UI.Para("展开和收起各用 0.3 秒。展开高度适应图标行数，延迟只影响收起动画的开始时间。"),
+            UI.Para("展开高度随图标数量调整，展开和收起各用 0.3 秒。")
+        )));
+        Section("隐私");
+        Add(UI.Card(UI.Stack(
             UI.Dock(null,UI.Check("全局隐私模式",S.Private,v=>app.Privacy()),UI.Btn("遮罩与显示方式",()=>Editor.Privacy(app))),
-            UI.Check("在文件夹入口中搜索子文件夹",S.DeepSearch,v=>{S.DeepSearch=v;app.Changed();}),
             UI.Para("隐私遮罩只作用于桌格中的分组。设置、系统图标和资源管理器仍可显示文件名。")
         )));
         Section("桌面操作");
@@ -230,8 +245,7 @@ class Center:Window {
             UI.Para("拖动左右边缘可吸附到相同宽度或对齐边缘。按住 Alt 暂停吸附，按 Esc 取消拖动。"),
             UI.Check("锁定所有分组的位置和大小",S.Lock,v=>{S.Lock=v;app.Changed();}),
             UI.Check("双击空白处隐藏或恢复分组",S.Quick,v=>{S.Quick=v;app.Save();}),
-            UI.Check("启用全局快捷键",S.Hotkeys,v=>{S.Hotkeys=v;app.Hotkeys();app.Save();}),
-            UI.Para("保留系统原图标时，空白区域交给 Windows 处理。可用托盘菜单或快捷键隐藏、绘制分组。")
+            UI.Para("保留 Windows 原图标时，请通过托盘隐藏分组，在桌面概览中绘制分组。")
         )));
         Section("启动");
         var mode=Win.StartupMode();
@@ -280,14 +294,14 @@ class Center:Window {
     }
     void Shortcuts(){
         var p=UI.Stack();
-        string[] actions={"快速查看 / 返回","显示或隐藏分组","框选新分组","开启或关闭隐私模式","查找桌面和固定项目","切换桌面页","关闭快速查看或取消绘制","搜索当前标签","刷新所有分组","多选 / 连续选择","创建文件夹标签","暂时取消吸附","滚动切换标签","折叠或展开分组","多选分组"};
-        string[] keys={app.KeyName(0),app.KeyName(1),app.KeyName(2),app.KeyName(5),app.KeyName(6),app.KeyName(3)+"  /  "+app.KeyName(4),"Esc","Ctrl + F","F5","Ctrl / Shift + 单击","Alt + 拖入文件夹","Alt + 拖动分组","标题栏滚轮","双击标题栏","左键框选 / Ctrl + 单击标题"};
+        string[] actions={"快速查看 / 返回","显示或隐藏分组","框选新分组","开启或关闭隐私模式","查找桌面和固定项目","切换桌面页","关闭快速查看或取消绘制","搜索当前标签","刷新所有分组","移入回收站","多选 / 连续选择","创建文件夹标签","暂时取消吸附","滚动切换标签","折叠或展开分组","多选分组"};
+        string[] keys={app.KeyName(0),app.KeyName(1),app.KeyName(2),app.KeyName(5),app.KeyName(6),app.KeyName(3)+"  /  "+app.KeyName(4),"Esc","Ctrl + F","F5","Delete","Ctrl / Shift + 单击","Alt + 拖入文件夹","Alt + 拖动分组","标题栏滚轮","双击标题栏","左键框选 / Ctrl + 单击标题"};
         Add(UI.Dock(null,UI.Check("启用全局快捷键",S.Hotkeys,v=>{S.Hotkeys=v;app.Hotkeys();app.Save();Rebuild();}),UI.Btn("自定义快捷键",()=>Editor.Shortcuts(app))).Margin(0,0,0,12));
         for(int i=0;i<keys.Length;i++){
             var cap=new Border{Background=UI.Paint("#EEF1FA"),CornerRadius=new CornerRadius(6),Padding=new Thickness(10,4,10,4),Child=UI.Text(keys[i],12,UI.Ink,true)};
             p.Children.Add(UI.Dock(null,UI.Text(actions[i]),cap).Margin(0,4,0,4));
         }
-        if(app.Conflicts!="")Add(UI.Card(UI.Para("快捷键被占用，可从托盘访问 "+app.Conflicts)));
+        if(app.Conflicts!="")Add(UI.Card(UI.Para("以下快捷键被占用，请在“自定义快捷键”中修改。  "+app.Conflicts)));
         Add(UI.Card(p));
         Add(UI.Para("右键选择“新建”创建文件或文件夹，Shift + 右键打开 Windows 菜单。隐藏原图标时，右键拖动桌面空白处创建分组。滚动鼠标滚轮或按住中键水平拖动可切换页面。"));
     }
