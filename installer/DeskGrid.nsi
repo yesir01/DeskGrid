@@ -10,7 +10,9 @@ SetCompressor /SOLID lzma
 !define TITLE "桌格 DeskGrid"
 Name "桌格 DeskGrid"
 OutFile "..\DeskGrid-Setup-${VERSION}-x64.exe"
-InstallDir "$LOCALAPPDATA\Programs\DeskGrid"
+; NSIS consumes /D= before .onInit. An empty default distinguishes an
+; explicit /D= (including the standard path) from an omitted directory.
+InstallDir ""
 BrandingText "DeskGrid   ·   x64"
 Icon "..\src\DeskGrid.ico"
 UninstallIcon "..\src\DeskGrid.ico"
@@ -23,6 +25,7 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 Var Mode
 Var NoLaunch
+Var ExplicitDir
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "安装桌格 DeskGrid ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "桌面分区、悬停展开和文件夹入口。$\r$\n$\r$\n本程序仅安装到当前 Windows 用户。更新会关闭正在运行的桌格，保留原有布局与设置。请先完成正在进行的文件操作。"
@@ -60,9 +63,12 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $NoLaunch "1"
   ${EndIf}
-  ReadRegStr $2 HKCU "${KEY}" "InstallLocation"
-  ${If} $2 != ""
-    StrCpy $INSTDIR $2
+  StrCpy $ExplicitDir "$INSTDIR"
+  ${If} $ExplicitDir == ""
+    ReadRegStr $INSTDIR HKCU "${KEY}" "InstallLocation"
+    ${If} $INSTDIR == ""
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\DeskGrid"
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 Function SkipUpdatePage
@@ -76,15 +82,20 @@ Section "桌格"
   ReadRegStr $2 HKCU "${KEY}" "InstallLocation"
   ${If} $2 != ""
   ${AndIf} $INSTDIR != $2
+  ${AndIf} $INSTDIR != $ExplicitDir
     MessageBox MB_ICONSTOP "已有安装。更换目录前请先卸载原安装，个人布局将保留。" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
-  ${If} $2 == ""
+  ${If} $2 != $INSTDIR
   ${AndIf} ${FileExists} "$INSTDIR\Uninstall-DeskGrid.exe"
-    MessageBox MB_ICONSTOP "安装目录中已存在同名卸载文件，请换一个目录。" /SD IDOK
-    SetErrorLevel 2
-    Abort
+    ; SetupBridge validates the existing executable before replacing it.
+    ${If} $Mode != "Update"
+    ${OrIfNot} ${FileExists} "$INSTDIR\DeskGrid.exe"
+      MessageBox MB_ICONSTOP "安装目录中已存在同名卸载文件，请换一个目录。" /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
   ${EndIf}
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"

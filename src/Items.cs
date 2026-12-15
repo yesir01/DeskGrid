@@ -2,18 +2,22 @@
 using System.Linq;
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
 namespace DeskGrid {
 partial class GroupView {
+    internal const DragDropEffects OutgoingEffects=DragDropEffects.Copy|DragDropEffects.Move|DragDropEffects.Link;
+    internal static DragDropEffects ReferenceEffect(DragDropEffects allowed){
+        return (allowed&DragDropEffects.Link)!=0?DragDropEffects.Link:allowed&DragDropEffects.Copy;
+    }
+    Action refreshCover;
     void Cover(){
+        Unloaded+=delegate{Retire();};
         var s=app.S;
         string label=s.RevealMode==0?"点击查看":s.RevealMode==1?"悬停查看":"私密分组";
         var title=UI.Text(s.HideTitle?label:tab.Name,13,dim,true);
@@ -34,51 +38,65 @@ partial class GroupView {
         }
         if(Folded)return;
         Action<List<Entry>> populate=delegate(List<Entry> entries){
+            iconVersion++;masked.Children.Clear();
             int columns=Math.Max(1,(int)Math.Floor((b.W-34)/Math.Max(74,b.Size+37)));
             foreach(var e in entries.Take(columns*Math.Max(1,(int)((b.H-30)/(b.Size+48))))){
                 var slot=new Grid{Width=b.Size,Height=b.Size};
                 if(s.HidePicture)slot.Children.Add(new Border{CornerRadius=new CornerRadius(9),Background=UI.Paint(dim,.25),Child=UI.Glyph("\uE72E",15,dim)});
-                else{var im=new Image();slot.Children.Add(im);app.Icons.Get(e,src=>im.Source=src);}
+                else{var im=new Image();slot.Children.Add(im);app.Icons.Get(e,src=>im.Source=src,b.Size,IconCancellation());}
                 var line=new Border{Width=50,Height=7,CornerRadius=new CornerRadius(4),Background=UI.Paint(dim,.36)};
                 var text=UI.Text(s.HideName?"":e.Title,12,color);text.TextAlignment=TextAlignment.Center;
                 var p=UI.Stack(slot,s.HideName?(UIElement)line.Margin(0,9):text.Margin(0,6));p.Width=Math.Floor((b.W-34)/columns);p.Height=b.Size+48;
                 masked.Children.Add(p);
             }
         };
-        List<Entry> inline;
-        if(!Portal&&app.Bins.TryGetValue(tab.Id,out inline))populate(inline);
-        if(Portal) {
-            string dir=Folder;
+        if(!Portal){
+            refreshCover=delegate{
+                List<Entry> inline;
+                if(!app.Bins.TryGetValue(tab.Id,out inline))inline=new List<Entry>();
+                if(!SameItems(items,inline)){items=inline;populate(items);}
+            };
+            refreshCover();
+        }else{
+            string dir=Folder;int token=version;
             Task.Run(delegate{try{return Entry.Read(dir).Take(100).ToList();}catch{return new List<Entry>();}})
-                .ContinueWith(t=>UI.Later(delegate{if(IsLoaded)populate(t.Result);}));
+                .ContinueWith(t=>UI.Later(delegate{if(token==version&&!app.Closing)populate(t.Result);}));
         }
     }
+    static readonly Geometry folderOutline=Geometry.Parse("M1,4 L9,4 12,7 23,7 23,21 1,21 Z");
+    static readonly Geometry fileOutline=Geometry.Parse("M4,1 L15,1 21,7 21,23 4,23 Z M15,1 L15,7 21,7");
+    static readonly Brush captionShade=UI.Paint("#071124",.22);
     Border Tile(Entry entry){
         double size=b.List?Math.Min(b.Size,28):b.Size;
         var slot=new Grid{Width=size,Height=size,VerticalAlignment=VerticalAlignment.Center};
-        var placeholder=UI.Glyph(entry.Dir?"\uE8B7":"\uE7C3",size*.85,dim);slot.Children.Add(placeholder);
+        var placeholder=new System.Windows.Shapes.Path{Data=entry.Dir?folderOutline:fileOutline,Stretch=Stretch.Uniform,
+            Width=size*.76,Height=size*.76,Stroke=UI.Paint(dim),StrokeThickness=1.4};
+        slot.Children.Add(placeholder);
         var icon=new Image{Stretch=Stretch.Uniform};RenderOptions.SetBitmapScalingMode(icon,BitmapScalingMode.HighQuality);slot.Children.Add(icon);
-        bool loaded=false;
+        bool loaded=false;var cancel=IconCancellation();
         Action load=delegate{
-            if(loaded)return;loaded=true;
+            if(loaded||cancel())return;loaded=true;
             app.Icons.Get(entry,delegate(BitmapSource source){
                 slot.Children.Remove(placeholder);
                 if(b.Tint){
                     var mask=new ImageBrush(source){Stretch=Stretch.Uniform};
                     var layer=new Border{Background=UI.Paint(tab.Color==""?dim:tab.Color),OpacityMask=mask};slot.Children.Add(layer);
                 }else icon.Source=source;
-            });
+            },size,cancel);
         };
         string label=!app.S.ShowExt&&!entry.Dir?Path.GetFileNameWithoutExtension(entry.Title):entry.Title;
         var text=UI.Text(label,12,color);
         var tile=new Border{CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Tag=entry,Cursor=Cursors.Hand,
             Padding=new Thickness(3,5,3,3),Height=b.List?size+12:size+48,ToolTip=UI.Stack(UI.Text(entry.Name,13,UI.Ink,true),UI.Para(entry.Path),UI.Text(entry.Modified.ToString("yyyy-MM-dd   HH:mm"),11,UI.Muted))};
+        tile.Focusable=true;KeyboardNavigation.SetIsTabStop(tile,false);
         if(b.List){tile.Child=UI.Dock(slot.Margin(5,0,10),text);}
         else{
             text.TextAlignment=TextAlignment.Center;text.TextWrapping=TextWrapping.Wrap;text.LineHeight=16;text.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;
-            text.Height=32;text.VerticalAlignment=VerticalAlignment.Top;
-            if(!b.Light)text.Effect=new DropShadowEffect{Color=Colors.Black,BlurRadius=3,Opacity=.86,ShadowDepth=1};
-            tile.Child=UI.Stack(slot,text.Margin(0,4));
+            text.MaxHeight=32;text.VerticalAlignment=VerticalAlignment.Top;
+            FrameworkElement caption=text;
+            if(!b.Light)caption=new Border{Child=text,Background=captionShade,CornerRadius=new CornerRadius(6),
+                Padding=new Thickness(3,0,3,0),HorizontalAlignment=HorizontalAlignment.Center};
+            tile.Child=UI.Stack(slot,caption.Margin(0,4));
         }
         // Begin the visible rows on the existing shell worker while WPF is
         // still measuring the board. Give them priority over rolled-up groups.
@@ -92,10 +110,11 @@ partial class GroupView {
             bool ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0,shift=(Keyboard.Modifiers&ModifierKeys.Shift)!=0;
             int at=shown.IndexOf(entry);
             if(shift&&last>=0){
-                if(!ctrl)selected.Clear();for(int i=Math.Min(last,at);i<=Math.Max(last,at);i++)selected.Add(shown[i].Path);
+                if(!ctrl)selected.Clear();SelectRange(at);
             }else if(ctrl){if(!selected.Add(entry.Path))selected.Remove(entry.Path);}
             else if(!selected.Contains(entry.Path)){selected.Clear();selected.Add(entry.Path);}
-            last=at;Highlight();
+            if(!shift||last<0)last=at;
+            cursorIndex=at;Highlight();
             if(!app.S.Single&&e.ClickCount==2){pressed=false;Launch(entry);}
             else tile.CaptureMouse();
         };
@@ -111,22 +130,37 @@ partial class GroupView {
             pressed=false;tile.ReleaseMouseCapture();
             string[] paths=shown.Where(a=>selected.Contains(a.Path)).Select(a=>a.Path).ToArray();
             var data=new DataObject(DataFormats.FileDrop,paths);data.SetData("DeskGrid.Source",tab.Id);
-            board.Moving=true;try{DragDrop.DoDragDrop(tile,data,DragDropEffects.Copy|DragDropEffects.Link);}
+            board.Moving=true;
+            DragDropEffects result;
+            try{
+                var effects=paths.All(p=>Recycle.CanMoveSource(p,app.Roots))?OutgoingEffects:OutgoingEffects&~DragDropEffects.Move;
+                result=DragDrop.DoDragDrop(tile,data,effects);
+            }
             finally{board.Moving=false;}
+            FinishFileDrag(result,paths);
         };
         tile.MouseRightButtonUp+=delegate(object sender,MouseButtonEventArgs e){
             e.Handled=true;
-            if(!selected.Contains(entry.Path)){selected.Clear();selected.Add(entry.Path);Highlight();}
-            if(NativeClick)NativeMenu(selected.ToArray());else ItemMenu(entry);
+            if(!selected.Contains(entry.Path)){selected.Clear();selected.Add(entry.Path);last=cursorIndex=shown.IndexOf(entry);Highlight();}
+            if(NativeClick)NativeMenu(selected.ToArray(),entry.Path);else ItemMenu(entry);
         };
         return tile;
     }
-    void Highlight(){foreach(var pair in tiles)pair.Value.Background=selected.Contains(pair.Key)?UI.Paint("#93B9FF",.44):Brushes.Transparent;}
-    public void ClearSelection(){selected.Clear();last=-1;Highlight();}
-    void CopyFiles(){
-        if(selected.Count==0)return;
-        var paths=new StringCollection();paths.AddRange(selected.ToArray());UI.Try(()=>Clipboard.SetFileDropList(paths));
+    internal void FinishFileDrag(DragDropEffects result,string[] paths=null){
+        if((result&DragDropEffects.Move)==0)return;
+        if(paths!=null&&Recycle.ForgetPins(app.S,paths.Where(Recycle.Missing).ToArray()))app.Save();
+        app.Scan();
     }
+    static readonly Brush selectionBrush=UI.Paint("#93B9FF",.44);
+    void Highlight(){
+        foreach(var pair in tiles)pair.Value.Background=selected.Contains(pair.Key)?selectionBrush:Brushes.Transparent;
+        UpdateHeader();
+    }
+    public void ClearSelection(){selected.Clear();last=cursorIndex=-1;Highlight();}
+    void CopyFiles(bool move=false){
+        UI.Try(()=>Recycle.PutFiles(selected.ToArray(),move,app.Roots));
+    }
+    void Paste(){UI.Try(()=>Recycle.Paste(board,tab,Portal?Folder:null));}
     void Launch(Entry entry){
         if(Portal&&entry.Dir){Navigate(entry.Path);return;}
         if(board.IsPeek)board.Peek(false);Win.Open(entry.Path);
@@ -135,57 +169,47 @@ partial class GroupView {
         e.Handled=true;e.Effects=DragDropEffects.None;
         if(!e.Data.GetDataPresent(DataFormats.FileDrop))return;
         if(Portal){
-            if((e.KeyStates&DragDropKeyStates.ControlKey)!=0)e.Effects=e.AllowedEffects&DragDropEffects.Copy;
+            var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+            e.Effects=Recycle.DropEffect(Folder,paths,e.KeyStates,e.AllowedEffects);
             return;
         }
         if(Folded)Expand(true);
-        e.Effects=(e.AllowedEffects&DragDropEffects.Link)!=0?DragDropEffects.Link:e.AllowedEffects&DragDropEffects.Copy;
+        e.Effects=ReferenceEffect(e.AllowedEffects);
         Point pt=e.GetPosition(scroll);
         if(pt.Y>scroll.ActualHeight-22)scroll.LineDown();else if(pt.Y<16)scroll.LineUp();
     }
     void Dropped(object sender,DragEventArgs e){
-        e.Handled=true;if(!e.Data.GetDataPresent(DataFormats.FileDrop)){e.Effects=DragDropEffects.None;return;}
+        e.Handled=true;e.Effects=DragDropEffects.None;
+        if(!e.Data.GetDataPresent(DataFormats.FileDrop))return;
         var paths=e.Data.GetData(DataFormats.FileDrop) as string[];if(paths==null||paths.Length==0)return;
         if(Portal){
-            e.Effects=DragDropEffects.None;
-            if((e.KeyStates&DragDropKeyStates.ControlKey)==0||(e.AllowedEffects&DragDropEffects.Copy)==0)return;
             string folder=Folder;
+            var effect=Recycle.DropEffect(folder,paths,e.KeyStates,e.AllowedEffects);
+            if(effect==DragDropEffects.None)return;
+            bool move=effect==DragDropEffects.Move;
+            string origin=e.Data.GetData("DeskGrid.Source",false) as string;
+            if(move&&app.S.Manual.Any(t=>t.Id==origin&&t.Pins.Intersect(paths,StringComparer.OrdinalIgnoreCase).Any())&&
+                !UI.Confirm("将移动固定项目的原文件，并取消原有固定。\n目标文件夹为 "+folder+"\n按住 Ctrl 拖动可保留原件。"))return;
             try{
-                var targets=PortalCopy.Plan(folder,paths);
-                if(!UI.Confirm("将 "+paths.Length+" 个文件复制到以下文件夹？\n"+folder+"\n原文件将保留。"))return;
-                e.Effects=DragDropEffects.Copy;board.Banner("正在复制文件…");
-                app.Copies++;
-                var copyThread=new System.Threading.Thread(delegate(){
-                    Exception issue=null;
-                    try{PortalCopy.Execute(paths,targets);}catch(Exception ex){issue=ex;}
-                    if(Application.Current==null)return;
-                    UI.Later(delegate{
-                        app.Copies--;
-                        if(issue!=null)UI.Error("复制中断，请检查目标文件夹。\n"+issue.Message);
-                        else board.Banner("已复制 "+paths.Length+" 个文件");
-                        app.Scan();
-                    });
-                });
-                copyThread.Name="DeskGrid file copy";copyThread.IsBackground=false;copyThread.Start();
+                if(Recycle.RunTransfer(board,paths,folder,move,null))e.Effects=effect;
             }catch(Exception ex){UI.Error(ex.Message);}
             return;
         }
-        e.Effects=(e.AllowedEffects&DragDropEffects.Link)!=0?DragDropEffects.Link:DragDropEffects.Copy;
-        if(paths.Length==1&&Directory.Exists(paths[0])&&(Keyboard.Modifiers&ModifierKeys.Alt)!=0){app.Create(true,b,null,paths[0]);return;}
-        int at=-1;
+        e.Effects=ReferenceEffect(e.AllowedEffects);
+        if(e.Effects==DragDropEffects.None)return;
+        if(paths.Length==1&&(Keyboard.Modifiers&ModifierKeys.Alt)!=0&&Directory.Exists(paths[0])){app.Create(true,b,null,paths[0]);return;}
+        string before=null;
         foreach(var pair in tiles){
             var p=e.GetPosition(pair.Value);
             if(p.X>=0&&p.Y>=0&&p.X<=pair.Value.ActualWidth&&p.Y<=pair.Value.ActualHeight){
-                var entry=(Entry)pair.Value.Tag;
-                at=tab.Pins.FindIndex(x=>string.Equals(x,entry.Path,StringComparison.OrdinalIgnoreCase));
-                if(tab.Sort=="默认"&&Query==""&&tab.Filter==""){
-                    var arrangement=shown.Select(o=>o.Path).ToList();at=arrangement.IndexOf(entry.Path);
-                    app.S.Pin(tab,arrangement);
-                }
+                before=pair.Key;
                 break;
             }
         }
-        app.S.Pin(tab,paths,at);app.Changed();board.Banner("已固定 "+paths.Length+" 个项目  ·  原文件位置不变");
+        string source=e.Data.GetData("DeskGrid.Source",false) as string;
+        if(source==tab.Id&&(before==null||tab.Sort!="默认"))return;
+        app.S.DropItems(tab,source,paths,items,before);app.Changed();
+        board.Banner(source==tab.Id?"已调整项目顺序":"已固定 "+paths.Length+" 个项目  ·  原文件位置不变");
     }
     void OpenMenu(ContextMenu m){
         HoverMenu(true);m.Closed+=delegate{HoverMenu(false);};m.IsOpen=true;
@@ -200,13 +224,16 @@ partial class GroupView {
         }
         NewItems.Add(m,board,tab,Portal?Folder:null);
         UI.Item(m,"打开所在位置",()=>Win.Locate(entry.Path));
-        UI.Item(m,"复制文件",CopyFiles);
+        UI.Item(m,"剪切文件",()=>CopyFiles(true)).InputGestureText="Ctrl+X";
+        UI.Item(m,"复制文件",()=>CopyFiles()).InputGestureText="Ctrl+C";
+        if(Win.IsRecycle(entry))UI.Item(m,"清空回收站…",()=>UI.Later(()=>UI.Try(()=>Win.EmptyRecycle(board.Handle))));
         UI.Item(m,"复制路径",()=>UI.Clip(string.Join(Environment.NewLine,paths)));
+        if(paths.Length==1)UI.Item(m,"重命名…",()=>RenameItem(entry)).InputGestureText="F2";
         UI.Sep(m);
         var move=UI.Item(m,"固定到分组"+(paths.Length>1?"  ("+paths.Length+")":""));
         foreach(var t in app.S.Manual)UI.Item(move,app.S.Label(t),delegate{app.S.Pin(t,paths);app.Changed();});
-        if(!Portal&&paths.Any(p=>tab.Pins.Contains(p)))
-            UI.Item(m,"取消固定并按规则归类",delegate{tab.Pins.RemoveAll(p=>paths.Contains(p));app.Changed();});
+        if(!Portal&&paths.Any(p=>tab.Pins.Contains(p,StringComparer.OrdinalIgnoreCase)))
+            UI.Item(m,"取消固定并按规则归类",delegate{tab.Unpin(paths);app.Changed();});
         if(paths.Length<=1&&!entry.Dir&&entry.Ext!=""&&!Portal)UI.Item(m,"将 "+entry.Ext+" 自动归入此标签",delegate{
             app.S.Rules.Insert(0,new Rule{Value=entry.Ext,To=tab.Id});app.Changed();
         });
@@ -214,6 +241,9 @@ partial class GroupView {
         string del=paths.Length>1?"删除选中的 "+paths.Length+" 个项目…":entry.Dir?"删除文件夹…":"删除文件…";
         UI.Item(m,del,()=>DeleteSelected(paths),null,"\uE74D").InputGestureText="Del";
         UI.Item(m,"属性",()=>Win.Properties(entry.Path));return m;
+    }
+    void RenameItem(Entry entry){
+        UI.Later(()=>UI.Try(()=>NewItems.AskRename(app,entry)));
     }
     void Rename(){
         string name=UI.Ask("重命名标签",tab.Name,app.Settings);
@@ -227,11 +257,13 @@ partial class GroupView {
     internal ContextMenu BuildGroupMenu(){
         var m=UI.Menu();
         NewItems.Add(m,board,tab,Portal?Folder:null);
+        if(!Portal)Win.SystemMenu(m,board,tab);
+        Recycle.AddPaste(m,board,tab,Portal?Folder:null);
         UI.Sep(m);
         UI.Item(m,"重命名",Rename,null,"\uE8AC");
         if(Portal){
             var folder=UI.Item(m,"文件夹选项");
-            folder.ToolTip="按住 Ctrl 拖入文件可复制到此处";
+            folder.ToolTip="同盘移动，跨盘复制。按住 Ctrl 复制，Shift 移动。";
             UI.Item(folder,"离开桌面后返回起始文件夹",delegate{b.ResetFolder=!b.ResetFolder;app.Changed();},b.ResetFolder);
             UI.Item(folder,"搜索子文件夹",delegate{app.S.DeepSearch=!app.S.DeepSearch;app.Changed();},app.S.DeepSearch);
             UI.Item(folder,"更换起始文件夹…",delegate{
@@ -254,6 +286,7 @@ partial class GroupView {
         var sort=UI.Item(m,"排序与筛选");
         foreach(string order in new[]{"默认","名称","类型","最近修改","最近创建","大小"})
             UI.Item(sort,order,delegate{tab.Sort=order;app.Changed();},order==tab.Sort);
+        if(tab.Order.Count>0)UI.Item(sort,"恢复默认自动排序",delegate{tab.Order.Clear();tab.Sort="默认";app.Changed();});
         UI.Sep(sort);
         UI.Item(sort,"仅显示匹配的项目…",delegate{
             var tb=new TextBox{Text=tab.Filter};
@@ -266,6 +299,7 @@ partial class GroupView {
         if(Hover)HoverSettings.AddMenu(m,app,b);
         UI.Item(m,"锁定位置与大小",delegate{b.Locked=!b.Locked;app.Changed();},b.Locked);
         var view=UI.Item(m,"显示选项");
+        UI.Item(view,"平时隐藏标题栏（移入显示）",delegate{b.AutoHeader=!b.AutoHeader;app.Changed();},b.AutoHeader);
         UI.Item(view,"列表视图",delegate{b.List=!b.List;app.Changed();},b.List);
         UI.Item(view,"此分组单独遮罩",delegate{b.Private=!b.Private;board.Revealed=false;board.RevealOne=null;app.Changed();},b.Private);
         UI.Item(view,"快速隐藏时保留",delegate{b.Keep=!b.Keep;app.Changed();},b.Keep);

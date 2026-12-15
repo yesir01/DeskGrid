@@ -101,8 +101,9 @@ static class Editor {
         round.ValueChanged+=delegate{preview();};opacity.ValueChanged+=delegate{preview();};size.ValueChanged+=delegate{preview();};preview();
         UI.Dialog("外观与图标",panel,delegate{
             if(!State.IsColor(bg.Text)||(accent.Text!=""&&!State.IsColor(accent.Text))){UI.Error("请输入 #RRGGBB 形式的颜色值。");return false;}
+            b.Tab.Color=accent.Text;
             foreach(Box box in a.S.Groups.Where(q=>q==b||apply.IsChecked==true)){
-                box.Color=bg.Text;box.Tab.Color=accent.Text;box.Opacity=opacity.Value;box.Radius=round.Value;box.Size=size.Value;
+                box.Color=bg.Text;box.Opacity=opacity.Value;box.Radius=round.Value;box.Size=size.Value;
                 box.Glass=glass.IsChecked==true;box.Blur=(int)strength.Value;
                 box.Wallpaper=wallpaper.IsChecked==true;box.Light=dark.IsChecked==true;box.Tint=tint.IsChecked==true;
             }

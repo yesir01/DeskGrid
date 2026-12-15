@@ -57,7 +57,17 @@ static partial class Win {
         },IntPtr.Zero);return found;
     }
     public static double Scale=ReadScale();
-    static double ReadScale(){IntPtr dc=GetDC(IntPtr.Zero);int x=GetDeviceCaps(dc,88);ReleaseDC(IntPtr.Zero,dc);return x>0?x/96.0:1;}
+    public static void RefreshScale(int dpi=0){
+        Scale=dpi>0?dpi/96.0:ReadScale();
+    }
+    static double ReadScale(){
+        IntPtr dc=GetDC(IntPtr.Zero);
+        if(dc==IntPtr.Zero)return Scale>0?Scale:1;
+        try{
+            int x=GetDeviceCaps(dc,88);
+            return x>0?x/96.0:1;
+        }finally{ReleaseDC(IntPtr.Zero,dc);}
+    }
     static Rect Dip(System.Drawing.Rectangle r){return new Rect(r.X/Scale,r.Y/Scale,r.Width/Scale,r.Height/Scale);}
     public static Rect Work{get{return Dip(Forms.Screen.PrimaryScreen.WorkingArea);}}
     public static Rect Virtual{get{return Dip(Forms.SystemInformation.VirtualScreen);}}
@@ -79,12 +89,100 @@ static partial class Win {
         catch(Exception ex){UI.Error(ex.Message);}
     }
     public static void Properties(string path){SHObjectProperties(IntPtr.Zero,2,path,null);}
-    public static BitmapSource IconFor(Entry e){
+    [ComImport,Guid("00021401-0000-0000-C000-000000000046")]
+    class ShellLink {}
+    [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellLinkW {
+        [PreserveSig]int GetPath([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder path,int capacity,IntPtr data,uint flags);
+        void GetIDList(out IntPtr pidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription(IntPtr text,int capacity);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)]string text);
+        void GetWorkingDirectory(IntPtr path,int capacity);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)]string path);
+        void GetArguments([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder args,int capacity);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)]string args);
+        void GetHotkey(out short key);
+        void SetHotkey(short key);
+        void GetShowCmd(out int show);
+        void SetShowCmd(int show);
+        void GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder file,int capacity,out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)]string file,int index);
+        void SetRelativePath(IntPtr path,uint reserved);
+        void Resolve(IntPtr hwnd,uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)]string path);
+    }
+    const int LinkLimit=2048;
+    static readonly Dictionary<string,string> links=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    static readonly Queue<string> linkKeys=new Queue<string>();
+    internal static bool TryLinkTarget(string path,DateTime modified,out string target){
+        lock(links)return links.TryGetValue(path+"|"+modified.Ticks,out target);
+    }
+    internal static string LinkTarget(string path,DateTime modified){
+        string key=path+"|"+modified.Ticks,target;
+        lock(links)if(links.TryGetValue(key,out target))return target;
+        // Never hold the cache lock over COM or disk I/O. Read the stored path only.
+        object link=null;
+        target=path;
+        try{
+            link=new ShellLink();
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(path,0);
+            var buffer=new StringBuilder(32768);
+            if(((IShellLinkW)link).GetPath(buffer,buffer.Capacity,IntPtr.Zero,4)==0&&buffer.Length!=0)
+                target=buffer.ToString();
+        }catch(COMException){}catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}
+        finally{if(link!=null)Marshal.ReleaseComObject(link);}
+        lock(links){
+            string existing;
+            if(links.TryGetValue(key,out existing))return existing;
+            if(linkKeys.Count>=LinkLimit)links.Remove(linkKeys.Dequeue());
+            linkKeys.Enqueue(key);links[key]=target;
+        }
+        return target;
+    }
+    [ComImport,Guid("46EB5926-582E-4017-9FDF-E8998DAA0950"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IImageList {
+        // Keep the native vtable order through GetIcon.
+        void Add(IntPtr image,IntPtr mask,out int index);
+        void ReplaceIcon(int index,IntPtr icon,out int result);
+        void SetOverlayImage(int index,int overlay);
+        void Replace(int index,IntPtr image,IntPtr mask);
+        void AddMasked(IntPtr image,uint color,out int index);
+        void Draw(IntPtr parameters);
+        void Remove(int index);
+        [PreserveSig]int GetIcon(int index,uint flags,out IntPtr icon);
+    }
+    [DllImport("shell32.dll")]static extern int SHGetImageList(int kind,ref Guid iid,out IImageList images);
+    internal static int IconTier(double size){return size>56?4:size>36?2:0;}
+    static BitmapSource BitmapIcon(IntPtr handle){
+        if(handle==IntPtr.Zero)return null;
+        var source=Imaging.CreateBitmapSourceFromHIcon(handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+        source.Freeze();return source;
+    }
+    static BitmapSource LargeIcon(string path,int tier){
+        IImageList images=null;IntPtr handle=IntPtr.Zero;
+        try{
+            var info=new Info();
+            if(SHGetFileInfo(path,0,ref info,Marshal.SizeOf(info),0x4000)==IntPtr.Zero)return null;
+            Guid iid=typeof(IImageList).GUID;
+            if(SHGetImageList(tier,ref iid,out images)!=0||images==null)return null;
+            return images.GetIcon(info.Index,1,out handle)==0?BitmapIcon(handle):null;
+        }catch{return null;}
+        finally{
+            if(handle!=IntPtr.Zero)DestroyIcon(handle);
+            if(images!=null)Marshal.ReleaseComObject(images);
+        }
+    }
+    public static BitmapSource IconFor(Entry e,double size=32){
+        int tier=IconTier(size);
+        if(tier!=0){
+            var large=LargeIcon(e.Path,tier);
+            if(large!=null)return large;
+        }
         var info=new Info();
         try{
-            if(SHGetFileInfo(e.Path,0,ref info,Marshal.SizeOf(info),0x100)==IntPtr.Zero||info.Icon==IntPtr.Zero)return null;
-            BitmapSource source=Imaging.CreateBitmapSourceFromHIcon(info.Icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
-            source.Freeze();return source;
+            if(SHGetFileInfo(e.Path,0,ref info,Marshal.SizeOf(info),0x100)==IntPtr.Zero)return null;
+            return BitmapIcon(info.Icon);
         }catch{return null;}finally{if(info.Icon!=IntPtr.Zero)DestroyIcon(info.Icon);}
     }
     public static string PickFolder(){
@@ -94,39 +192,86 @@ static partial class Win {
     }
 
 }
-class IconBank {
-    readonly Dictionary<string,BitmapSource> cache=new Dictionary<string,BitmapSource>(StringComparer.OrdinalIgnoreCase);
-    readonly Dictionary<string,List<Action<BitmapSource>>> wait=new Dictionary<string,List<Action<BitmapSource>>>(StringComparer.OrdinalIgnoreCase);
-    readonly BlockingCollection<Entry> jobs=new BlockingCollection<Entry>();
+sealed partial class IconBank {
+    const int Limit=1024,Trim=128;
+    sealed class Cached {
+        internal string Key;
+        internal BitmapSource Icon;
+        internal DateTime Expires;
+    }
+    sealed class Client {
+        internal Action<BitmapSource> Next;
+        internal Func<bool> Cancel;
+        internal bool Stale{get{return Cancel!=null&&Cancel();}}
+    }
+    sealed class Job {
+        internal Entry File;
+        internal double Size;
+        internal string Key;
+        internal readonly ConcurrentQueue<Client> Clients=new ConcurrentQueue<Client>();
+    }
+    // Cache, recency and wait are owned by the dispatcher. Only job clients
+    // cross threads. Cancellation predicates must read thread-safe state.
+    readonly LinkedList<Cached> recency=new LinkedList<Cached>();
+    readonly Dictionary<string,LinkedListNode<Cached>> cache=new Dictionary<string,LinkedListNode<Cached>>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string,Job> wait=new Dictionary<string,Job>(StringComparer.OrdinalIgnoreCase);
+    readonly BlockingCollection<Job> jobs=new BlockingCollection<Job>();
+    readonly Func<Entry,double,BitmapSource> extract=Win.IconFor;
     internal bool Loading{get{return wait.Count>0;}}
     public IconBank(){
         Thread worker=new Thread(Loop){IsBackground=true,Name="Shell icons"};
         worker.SetApartmentState(ApartmentState.STA);worker.Start();
     }
+    internal void Stop(){jobs.CompleteAdding();wait.Clear();}
     void Loop(){
-        foreach(Entry e in jobs.GetConsumingEnumerable()){
-            var icon=Win.IconFor(e);
+        foreach(Job job in jobs.GetConsumingEnumerable()){
+            if(jobs.IsAddingCompleted)break;
+            bool skip=job.Clients.All(c=>c.Stale);
+            var icon=skip?null:extract(job.File,job.Size);
             var app=Application.Current;if(app==null||app.Dispatcher.HasShutdownStarted)break;
-            app.Dispatcher.BeginInvoke(new Action(delegate{Deliver(e,icon);}));
+            app.Dispatcher.BeginInvoke(new Action(delegate{Deliver(job,icon,skip);}));
         }
     }
-    string Key(Entry e){return e.Path+"|"+e.Modified.Ticks;}
-    void Deliver(Entry e,BitmapSource icon){
-        string key=Key(e);
-        if(cache.Count>900)cache.Clear();
-        if(icon!=null)cache[key]=icon;
-        List<Action<BitmapSource>> actions;
-        if(wait.TryGetValue(key,out actions)){
-            wait.Remove(key);if(icon!=null)foreach(var a in actions)a(icon);
+    static string Key(Entry e,double size){return e.Path+"|"+e.Modified.Ticks+"|"+Win.IconTier(size);}
+    void Remember(string key,BitmapSource icon){
+        var entry=new Cached{Key=key,Icon=icon,Expires=icon==null?DateTime.UtcNow.AddSeconds(60):DateTime.MaxValue};
+        cache.Add(key,recency.AddLast(entry));
+        if(cache.Count<=Limit)return;
+        for(int i=0;i<Trim;i++){
+            cache.Remove(recency.First.Value.Key);recency.RemoveFirst();
         }
     }
-    public void Get(Entry e,Action<BitmapSource> next){
-        string key=Key(e);
+    bool Lookup(string key,out BitmapSource icon){
+        icon=null;
+        LinkedListNode<Cached> node;
+        if(!cache.TryGetValue(key,out node))return false;
+        recency.Remove(node);
+        icon=node.Value.Icon;
+        if(icon==null&&node.Value.Expires<=DateTime.UtcNow){cache.Remove(key);return false;}
+        recency.AddLast(node);return true;
+    }
+    void Deliver(Job job,BitmapSource icon,bool skipped){
+        if(jobs.IsAddingCompleted)return;
+        // A new live client can join after the worker's cancellation snapshot.
+        if(skipped&&job.Clients.Any(c=>!c.Stale)){jobs.Add(job);return;}
+        wait.Remove(job.Key);
+        if(skipped)return;
+        Remember(job.Key,icon);
+        if(icon!=null)foreach(var c in job.Clients)if(!c.Stale)c.Next(icon);
+    }
+    public void Get(Entry e,Action<BitmapSource> next,double size=32,Func<bool> cancel=null){
+        if(jobs.IsAddingCompleted)return;
+        string key=Key(e,size);
         BitmapSource icon;
-        if(cache.TryGetValue(key,out icon)){next(icon);return;}
-        List<Action<BitmapSource>> actions;
-        if(wait.TryGetValue(key,out actions))actions.Add(next);
-        else {wait[key]=new List<Action<BitmapSource>>{next};jobs.Add(e);}
+        if(Lookup(key,out icon)){
+            if(icon!=null&&(cancel==null||!cancel()))next(icon);
+            return;
+        }
+        Job job;
+        var client=new Client{Next=next,Cancel=cancel};
+        if(wait.TryGetValue(key,out job)){job.Clients.Enqueue(client);return;}
+        job=new Job{Key=key,File=e,Size=size};
+        job.Clients.Enqueue(client);wait.Add(key,job);jobs.Add(job);
     }
 }
 }

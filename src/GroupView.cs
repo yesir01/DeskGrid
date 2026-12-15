@@ -8,8 +8,8 @@ using System.Windows.Input;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
+using System.Windows.Media.Animation;
 
 namespace DeskGrid {
 partial class GroupView:Border {
@@ -21,12 +21,20 @@ partial class GroupView:Border {
         if(Hover)Expand(false);
     }
     public void ResumeHover(){if(Hover&&!board.Covered(b))Expand(IsMouseOver);}
-    public void UpdateMaterial(){if(b.Glass||b.Wallpaper)Background=Material.Background(b,Height,ScreenTop);}
+    readonly Frost.LivePane pane=new Frost.LivePane();
+    public void UpdateMaterial(){
+        if(Background!=null&&!b.Glass&&!b.Wallpaper)return;
+        var brush=Material.Background(b,Height,ScreenTop,pane);
+        if(Background!=brush)Background=brush;
+    }
+    bool? marked;
     public void Marked(bool on){
+        if(marked==on)return;
+        marked=on;UpdateHeader();
         BorderBrush=on?UI.Paint("#A6F6FF"):(b.Glass?Frost.Rim():UI.Paint("#FFFFFF",.24));
         BorderThickness=new Thickness(on?2:1);RefreshFit();
     }
-    bool Portal{get{return tab.Folder!="";}}
+    internal bool Portal{get{return tab.Folder!="";}}
     string color,dim;
     string Folder{get{string p;return board.Folders.TryGetValue(tab.Id,out p)?p:tab.Folder;}}
     string Query{get{string s;return board.Queries.TryGetValue(tab.Id,out s)?s:"";}}
@@ -37,9 +45,23 @@ partial class GroupView:Border {
     readonly List<TextBlock> titleLabels=new List<TextBlock>();
     Thumb grip;
     System.Windows.Shapes.Path dots;
-    double ScreenTop{get{return opensAbove?b.Y+Box.HeaderHeight-Height:b.Y;}}
+    internal double ScreenTop{get{return opensAbove?b.Y+Box.HeaderHeight-Height:b.Y;}}
+    internal void UpdateHeader(){SetHeader(IsMouseOver,IsKeyboardFocusWithin);}
+    void SetHeader(bool over,bool focus){
+        if(head==null||search==null)return;
+        bool visible=!b.AutoHeader||Folded||over||focus||blocked||marked==true||
+            search.Visibility==Visibility.Visible||board.Moving||bandBase!=null||selected.Count>1||IsMouseCaptureWithin;
+        double target=visible?1:0;
+        if((double)head.GetAnimationBaseValue(OpacityProperty)==target)return;
+        double from=head.Opacity;
+        head.BeginAnimation(OpacityProperty,null);
+        head.Opacity=target;
+        if(!visible&&IsLoaded)
+            head.BeginAnimation(OpacityProperty,new DoubleAnimation(from,0,TimeSpan.FromMilliseconds(160)){FillBehavior=FillBehavior.Stop});
+    }
     void TitleLayout(){
         if(head==null)return;
+        UpdateHeader();
         DockPanel.SetDock(head,opensAbove?Dock.Bottom:Dock.Top);
         head.CornerRadius=Folded?new CornerRadius(b.Radius):opensAbove?new CornerRadius(0,0,b.Radius,b.Radius):new CornerRadius(b.Radius,b.Radius,0,0);
         grip.Visibility=dots.Visibility=Folded?Visibility.Collapsed:Visibility.Visible;
@@ -58,14 +80,50 @@ partial class GroupView:Border {
     List<Entry> items=new List<Entry>(),shown=new List<Entry>();
     Dictionary<string,Border> tiles=new Dictionary<string,Border>(StringComparer.OrdinalIgnoreCase);
     HashSet<string> selected=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    int last=-1,version,drawn;
+    int last=-1,drawn;
+    volatile int version,iconVersion;
+    // A directory rescan can return identical items. Invalidate icon requests
+    // only when the actual tiles change, or when this view leaves the board.
+    internal void Retire(){
+        EndBand(false);version++;iconVersion++;
+        if(delay!=null)delay.Stop();
+    }
+    Func<bool> IconCancellation(){
+        int token=iconVersion;
+        return ()=>token!=iconVersion;
+    }
+    object signature;
+    readonly Tuple<Shelf,string,string,string>[] headers;
+    string displayedQuery;
+    object Snapshot(){
+        var s=app.S;
+        return new {
+            b.Id,TabId=tab.Id,tab.Name,TabColor=tab.Color,tab.Sort,tab.Filter,Root=tab.Folder,Folder,
+            Back=Portal&&HistoryStack(false).Count>0,Forward=Portal&&HistoryStack(true).Count>0,
+            Deep=Portal&&s.DeepSearch,Covered=board.Covered(b),s.HideTitle,s.HidePicture,s.HideName,
+            s.RevealMode,s.ShowExt,b.W,b.H,b.Fold,Hover,b.AutoHeader,b.HoverCloseMs,GlobalDelay=s.HoverCloseMs,
+            CanMove,b.Color,b.Opacity,b.Radius,b.Size,b.Glass,b.Blur,b.Wallpaper,b.Light,b.Tint,b.List
+        };
+    }
+    internal bool Matches(Box box){
+        // Restoring a snapshot can replace the model objects while reusing IDs.
+        if(b!=box||tab!=box.Tab||headers.Length!=b.Tabs.Count||displayedQuery!=Query||
+            !signature.Equals(Snapshot()))return false;
+        for(int i=0;i<headers.Length;i++){
+            var h=headers[i];var t=b.Tabs[i];
+            if(h.Item1!=t||h.Item2!=t.Id||h.Item3!=t.Name||h.Item4!=t.Color)return false;
+        }
+        return true;
+    }
     string error="";
     DispatcherTimer leave,delay;
     public GroupView(Board d,Box box){
         board=d;app=d.App;b=box;tab=b.Tab;
+        signature=Snapshot();displayedQuery=Query;
+        headers=b.Tabs.Select(t=>Tuple.Create(t,t.Id,t.Name,t.Color)).ToArray();
         Width=b.W;Height=Folded?Box.HeaderHeight:b.H;
         CornerRadius=new CornerRadius(b.Radius);BorderThickness=new Thickness(1);
-        BorderBrush=UI.Paint("#FFFFFF",.23);Background=Material.Background(b,Height,ScreenTop);
+        BorderBrush=UI.Paint("#FFFFFF",.23);UpdateMaterial();
         ClipToBounds=true;Focusable=true;
         color=b.Light?UI.Ink:UI.White;dim=b.Light?"#31405D":"#DCE5F9";
         PreviewMouseRightButtonDown+=delegate{pressedShift=ShellMenu.Shift;};
@@ -76,7 +134,7 @@ partial class GroupView:Border {
         tools=new StackPanel();
         if(Portal)tools.Children.Add(Nav());
         search=new TextBox{Text=Query,MinHeight=27,FontSize=12,ToolTip="输入名称进行筛选，按 Esc 清空",Padding=new Thickness(8,3,8,3),Visibility=Query==""?Visibility.Collapsed:Visibility.Visible}.Margin(10,4,10,4);
-        search.TextChanged+=delegate{board.Queries[tab.Id]=search.Text;board.Offsets[tab.Id]=0;
+        search.TextChanged+=delegate{displayedQuery=board.Queries[tab.Id]=search.Text;board.Offsets[tab.Id]=0;
             if(Portal&&app.S.DeepSearch){version++;if(delay==null)delay=UI.Timer(300,delegate{delay.Stop();Refresh();});delay.Again();}
             else Filter();};
         search.PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(e.Key==Key.Escape){Search(false);e.Handled=true;}};
@@ -89,7 +147,9 @@ partial class GroupView:Border {
                 if(scroll.ScrollableHeight-scroll.VerticalOffset<150&&drawn<shown.Count)More();
             }
         };
+        scroll.Background=wrap.Background=Brushes.Transparent;
         body.Children.Add(scroll);
+        WireSelection();
         all.Children.Add(UI.Column(head,UI.Column(tools,body)));
         grip=new Thumb{Width=17,Height=17,Cursor=Cursors.SizeNWSE,Opacity=0,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom};
         dots=new System.Windows.Shapes.Path{Data=Geometry.Parse("M0,11 L11,0 M5,11 L11,5 M10,11 L11,10"),Stroke=UI.Paint(dim,.8),StrokeThickness=1.35,Width=13,Height=13,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,IsHitTestVisible=false}.Margin(0,0,5,5);
@@ -100,14 +160,16 @@ partial class GroupView:Border {
         MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){Focus();ClearSelection();e.Handled=true;}};
         KeyDown+=Keys;
         AllowDrop=true;DragOver+=Over;Drop+=Dropped;
-        MouseEnter+=delegate{manualClose=false;RequestHover();};
+        IsKeyboardFocusWithinChanged+=delegate{UpdateHeader();};
+        IsMouseCaptureWithinChanged+=delegate{UpdateHeader();};
+        MouseEnter+=delegate{manualClose=false;RequestHover();UpdateHeader();};
         // A capture or a view rebuild can swallow the first MouseEnter.
         PreviewMouseMove+=delegate(object sender,MouseEventArgs e){
             if(Hover&&!expanded&&e.LeftButton==MouseButtonState.Released&&e.RightButton==MouseButtonState.Released)RequestHover();
         };
-        MouseLeave+=delegate{manualClose=false;ScheduleHoverClose();};
+        MouseLeave+=delegate{manualClose=false;ScheduleHoverClose();UpdateHeader();};
         LostMouseCapture+=delegate{ResumeHoverClose();};
-        Unloaded+=delegate{if(board.Sizing==this)CancelResize();CancelHoverClose();StopRoll();ReleasePane();if(delay!=null)delay.Stop();version++;};
+        Unloaded+=delegate{if(board.Sizing==this)CancelResize();CancelHoverClose();StopRoll();ReleasePane();Retire();};
         Refresh();
     }
     public static List<Entry> TreeSearch(string root,string query,Func<bool> cancel){
@@ -219,18 +281,28 @@ partial class GroupView:Border {
         };
     }
     void Keys(object sender,KeyEventArgs e){
-        if(search.IsKeyboardFocused)return;
+        if(search.IsKeyboardFocusWithin)return;
         bool ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
+        if((Keyboard.Modifiers&~ModifierKeys.Shift)==0&&NavigateItems(e.Key,(Keyboard.Modifiers&ModifierKeys.Shift)!=0)){e.Handled=true;return;}
         if(ctrl&&e.Key==Key.F)Search(true);
         else if(ctrl&&e.Key==Key.A){foreach(Entry t in shown)selected.Add(t.Path);Highlight();}
         else if(ctrl&&e.Key==Key.C)CopyFiles();
+        else if(ctrl&&e.Key==Key.X)CopyFiles(true);
+        else if(ctrl&&e.Key==Key.V){if(!e.IsRepeat)Paste();}
         else if(e.Key==Key.Enter&&selected.Count==1)Launch(shown.First(t=>selected.Contains(t.Path)));
         else if(e.Key==Key.Back&&Portal)History(false);
         else if(e.Key==Key.Delete&&Keyboard.Modifiers==ModifierKeys.None&&selected.Count!=0){
             if(!e.IsRepeat)DeleteSelected(selected.ToArray());
         }
-        else if(e.Key==Key.F2)Rename();
-        else if(e.Key==Key.Escape)ClearSelection();
+        else if(e.Key==Key.F2&&Keyboard.Modifiers==ModifierKeys.None){
+            if(e.IsRepeat)return;
+            if(selected.Count==0)Rename();
+            else if(selected.Count==1){
+                var item=shown.FirstOrDefault(t=>selected.Contains(t.Path));
+                if(item!=null)RenameItem(item);
+            }
+        }
+        else if(e.Key==Key.Escape){if(!CancelBand())ClearSelection();}
         else return;e.Handled=true;
     }
     void Fold(){
@@ -244,7 +316,7 @@ partial class GroupView:Border {
     void Search(bool show){
         if(show){search.Visibility=Visibility.Visible;search.Focus();search.SelectAll();}
         else{search.Text="";search.Visibility=Visibility.Collapsed;Focus();}
-        RefreshFit();
+        UpdateHeader();RefreshFit();
     }
     Stack<string> HistoryStack(bool forward){
         var d=forward?board.Forward:board.Back;Stack<string> stack;
@@ -263,7 +335,7 @@ partial class GroupView:Border {
         var back=UI.Icon("\uE72B","后退",()=>History(false),dim,25);back.IsEnabled=HistoryStack(false).Count>0;
         var next=UI.Icon("\uE72A","前进",()=>History(true),dim,25);next.IsEnabled=HistoryStack(true).Count>0;
         var up=UI.Icon("\uE74A","上一级",delegate{var p=Directory.GetParent(Folder);if(p!=null)Navigate(p.FullName);},dim,25);
-        var path=UI.Text(Folder,11,dim);path.ToolTip=Folder+"\n按住 Ctrl 拖入文件可复制到此处";path.TextTrimming=TextTrimming.CharacterEllipsis;
+        var path=UI.Text(Folder,11,dim);path.ToolTip=Folder+"\n同盘移动，跨盘复制。按住 Ctrl 复制，Shift 移动。";path.TextTrimming=TextTrimming.CharacterEllipsis;
         return UI.Dock(UI.Row(back,next,up,UI.Icon("\uE80F","返回起始文件夹",()=>Navigate(tab.Folder),dim,25)),path.Margin(6),UI.Icon("\uE8B7","用资源管理器打开",()=>Win.Open(Folder),dim,27)).Margin(6,3,7,1);
     }
     bool rendered,reading;
@@ -289,8 +361,9 @@ partial class GroupView:Border {
         count.Text=shown.Count.ToString()+(app.S.DeepSearch&&Portal&&shown.Count>=1000?"+":"");
     }
     public void Refresh(){
-        if(rendered)UpdateMaterial();
-        if(board.Covered(b)||count==null)return;
+        if(rendered||count==null)UpdateMaterial();
+        if(count==null){if(refreshCover!=null)refreshCover();return;}
+        if(board.Covered(b))return;
         if(!Portal){
             List<Entry> data;ApplyItems(app.Bins.TryGetValue(tab.Id,out data)?data:new List<Entry>());
             return;
@@ -310,7 +383,8 @@ partial class GroupView:Border {
         string q=Query.Trim();
         shown=State.Order(items.Where(e=>(string.IsNullOrWhiteSpace(tab.Filter)||Rule.MatchText(e.Name,tab.Filter))&&(q==""||Rule.MatchText(e.Name,q))),tab.Sort).ToList();
         rendered=true;renderedQuery=q;renderedError=error;reading=app.ReadingInitial;
-        ClearSelection();UpdateCount();wrap.Children.Clear();tiles.Clear();drawn=0;
+        if(wrap.IsKeyboardFocusWithin)Focus();
+        EndBand(false);iconVersion++;ClearSelection();UpdateCount();wrap.Children.Clear();tiles.Clear();drawn=0;
         if(shown.Count==0){
             string empty=!Portal&&app.ReadingInitial?"正在读取桌面…":error!=""?"无法读取目录  ·  "+error:q!=""||tab.Filter!=""?"没有匹配的项目":Portal?"此文件夹为空":"拖入文件或快捷方式";
             var t=UI.Text(empty,12,dim);t.Width=b.W-26;t.TextAlignment=TextAlignment.Center;t.ToolTip=empty;

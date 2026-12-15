@@ -215,7 +215,7 @@ class Center:Window {
         var blurLevel=UI.Choice(new[]{"轻柔  ·  12 px","标准  ·  24 px","浓雾  ·  40 px","分组自定义"},
             S.Groups.All(b=>b.Blur==12)?0:S.Groups.All(b=>b.Blur==24)?1:S.Groups.All(b=>b.Blur==40)?2:3,
             i=>{if(i==3){Editor.Appearance(app,S.Groups.First());Rebuild();return;}foreach(var box in S.Groups){box.Glass=true;box.Blur=new[]{12,24,40}[i];}app.Changed();});
-        Add(UI.Card(UI.Stack(UI.Dock(null,glass,blurLevel),UI.Para(Frost.UsesWallpaper?"当前使用本机静态壁纸。可在单个分组的“编辑外观”里微调。":"当前使用磨砂渐变。检测到本机静态壁纸后自动切换为壁纸模糊。"))));
+        Add(UI.Card(UI.Stack(UI.Dock(null,glass,blurLevel),UI.Para(Frost.UsesWallpaper?"当前使用各显示器的壁纸。可在单个分组的“编辑外观”里微调。":"当前使用磨砂渐变。检测到本机壁纸后自动切换为壁纸模糊。"))));
         var list=S.Groups.ToList();var target=UI.Choice(list.Select(b=>S.Label(b.Tab)),0);target.MaxWidth=285;
         Add(UI.Card(UI.Stack(
             UI.Dock(target,UI.Row(),UI.Btn("编辑外观",()=>Editor.Appearance(app,list[target.SelectedIndex]),false,"\uE790")).Margin(0,0,0,10),
@@ -294,8 +294,8 @@ class Center:Window {
     }
     void Shortcuts(){
         var p=UI.Stack();
-        string[] actions={"快速查看 / 返回","显示或隐藏分组","框选新分组","开启或关闭隐私模式","查找桌面和固定项目","切换桌面页","关闭快速查看或取消绘制","搜索当前标签","刷新所有分组","移入回收站","多选 / 连续选择","创建文件夹标签","暂时取消吸附","滚动切换标签","折叠或展开分组","多选分组"};
-        string[] keys={app.KeyName(0),app.KeyName(1),app.KeyName(2),app.KeyName(5),app.KeyName(6),app.KeyName(3)+"  /  "+app.KeyName(4),"Esc","Ctrl + F","F5","Delete","Ctrl / Shift + 单击","Alt + 拖入文件夹","Alt + 拖动分组","标题栏滚轮","双击标题栏","左键框选 / Ctrl + 单击标题"};
+        string[] actions={"快速查看 / 返回","显示或隐藏分组","框选新分组","开启或关闭隐私模式","查找桌面、固定项目和文件夹入口","切换桌面页","关闭快速查看或取消绘制","搜索当前标签","刷新所有分组","移入回收站","多选 / 连续选择","剪切 / 复制 / 粘贴","移动选择，按住 Shift 连选","框选文件，按住 Ctrl 追加","创建文件夹标签","暂时取消吸附","滚动切换标签","折叠或展开分组","多选分组"};
+        string[] keys={app.KeyName(0),app.KeyName(1),app.KeyName(2),app.KeyName(5),app.KeyName(6),app.KeyName(3)+"  /  "+app.KeyName(4),"Esc","Ctrl + F","F5","Delete","Ctrl / Shift + 单击","Ctrl + X / C / V","方向键 / Home / End","分组内左键拖动","Alt + 拖入文件夹","Alt + 拖动分组","标题栏滚轮","双击标题栏","左键框选 / Ctrl + 单击标题"};
         Add(UI.Dock(null,UI.Check("启用全局快捷键",S.Hotkeys,v=>{S.Hotkeys=v;app.Hotkeys();app.Save();Rebuild();}),UI.Btn("自定义快捷键",()=>Editor.Shortcuts(app))).Margin(0,0,0,12));
         for(int i=0;i<keys.Length;i++){
             var cap=new Border{Background=UI.Paint("#EEF1FA"),CornerRadius=new CornerRadius(6),Padding=new Thickness(10,4,10,4),Child=UI.Text(keys[i],12,UI.Ink,true)};

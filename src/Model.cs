@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows;
-using System.Runtime.InteropServices;
 
 namespace DeskGrid {
 public class Page {
@@ -15,11 +14,26 @@ public class Page {
 public class Shelf {
     public string Id=Guid.NewGuid().ToString("N"),Name="新分组",Folder="",Sort="默认",Filter="",Color="";
     public List<string> Pins=new List<string>();
+    public List<string> Order=new List<string>();
+
+    internal void Unpin(string[] paths){
+        var pinned=new HashSet<string>(Pins.Intersect(paths,StringComparer.OrdinalIgnoreCase),StringComparer.OrdinalIgnoreCase);
+        Pins.RemoveAll(pinned.Contains);
+        Order.RemoveAll(pinned.Contains);
+    }
+}
+public class BoxSpot {
+    public string Id;
+    public double X,Y,W,H;
+    internal bool Valid(){
+        return W>=1&&H>=1&&!double.IsNaN(X+Y+W+H)&&!double.IsInfinity(X+Y+W+H);
+    }
 }
 public class Box {
     public string Id=Guid.NewGuid().ToString("N"),Page,Color="#172641";
     public double X,Y,W=430,H=320,Opacity=68,Radius=12,Size=40;
     public bool Fold,Hover,Locked,Sticky,List,Light,Tint,Keep,ResetFolder,Private,Wallpaper;
+    public bool AutoHeader;
     public bool Glass=true;
     public int? HoverCloseMs; // null inherits the global delay, zero explicitly closes immediately.
     public int Blur=24;
@@ -50,19 +64,7 @@ public class Entry {
         if(!Dir)Bytes=((FileInfo)fi).Length;
     }
     public string Target(){
-        if(Destination!=null)return Destination;
-        Destination=Path;
-        if(Ext==".lnk"){
-            object shell=null,link=null;
-            try{
-                shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                link=((dynamic)shell).CreateShortcut(Path);
-                Destination=((dynamic)link).TargetPath??Path;
-            }catch{}finally{
-                if(link!=null)Marshal.ReleaseComObject(link);
-                if(shell!=null)Marshal.ReleaseComObject(shell);
-            }
-        }
+        if(Destination==null)Destination=Ext==".lnk"?Win.LinkTarget(Path,Modified):Path;
         return Destination;
     }
     public static IEnumerable<Entry> Read(string folder,bool auto=false) {
@@ -111,6 +113,9 @@ public class State {
     public string Current,Default;
     public List<Page> Pages=new List<Page>();
     public List<Box> Groups=new List<Box>();
+    public Dictionary<string,List<BoxSpot>> Displays=new Dictionary<string,List<BoxSpot>>();
+    const int DisplayLimit=16;
+    string displayKey;
     public List<Rule> Rules=new List<Rule>();
     public bool HideNative=true,Private,Quick=true,Snap=true,Lock,Daily=true,Hotkeys=true,Single,ShowExt=true,AllHover,StartPeek;
     public int Gap=12,SnapMillimeters=10;
@@ -138,6 +143,46 @@ public class State {
         s.Default=s.Groups[4].Tab.Id;
         s.Arrange(work,0);return s;
     }
+    internal void RememberDisplay(){
+        if(displayKey==null)return;
+        Displays[displayKey]=Groups.Select(b=>new BoxSpot{Id=b.Id,X=b.X,Y=b.Y,W=b.W,H=b.H}).ToList();
+        if(Displays.Count>DisplayLimit)TrimDisplays();
+    }
+    void TrimDisplays(){
+        if(Displays==null)Displays=new Dictionary<string,List<BoxSpot>>();
+        var ids=new HashSet<string>(Groups.Select(b=>b.Id));
+        foreach(var pair in Displays.ToArray()){
+            var seen=new HashSet<string>();
+            var spots=pair.Value;
+            if(spots!=null)spots.RemoveAll(p=>p==null||string.IsNullOrEmpty(p.Id)||!ids.Contains(p.Id)||!p.Valid()||!seen.Add(p.Id));
+            if(string.IsNullOrWhiteSpace(pair.Key)||spots==null||spots.Count==0)Displays.Remove(pair.Key);
+        }
+        if(Displays.Count>DisplayLimit){
+            var expired=new HashSet<string>(Displays.Keys.Where(key=>key!=displayKey).Take(Displays.Count-DisplayLimit));
+            Displays=Displays.Where(pair=>!expired.Contains(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value);
+        }
+    }
+    internal bool FitDisplay(DesktopArea area){
+        string key=area.Signature;
+        bool changed=displayKey!=key;
+        if(changed){
+            // The old key retains its original DPI even after Win.Scale has changed.
+            RememberDisplay();
+            List<BoxSpot> spots;
+            if(Displays.TryGetValue(key,out spots)){
+                var byId=spots.ToDictionary(p=>p.Id);
+                foreach(var b in Groups){
+                    BoxSpot spot;
+                    if(!byId.TryGetValue(b.Id,out spot))continue;
+                    b.X=spot.X;b.Y=spot.Y;b.W=spot.W;b.H=spot.H;
+                }
+            }
+            displayKey=key;
+        }
+        foreach(var b in Groups)b.Fit(area.Closest(new Point(b.X+b.W*.5,b.Y+20)),AllHover);
+        RememberDisplay();
+        return changed;
+    }
     public void Arrange(Rect work,int mode){
         var list=Visible.Where(b=>!b.Locked).ToList(); if(list.Count==0)return;
         double g=Gap,x=work.Left+g*1.5,y=work.Top+g*1.5,w=work.Width-3*g,h=work.Height-3*g;
@@ -164,10 +209,12 @@ public class State {
         return b==null?"":Pages.First(p=>p.Id==b.Page).Name+"  /  "+t.Name;
     }
     public void RemoveTab(Box b,Shelf t){
+        t.Order.Clear();
         b.Tabs.Remove(t);if(b.Tabs.Count==0)Groups.Remove(b);else b.Selected=Math.Max(0,Math.Min(b.Selected,b.Tabs.Count-1));
         Repair();
     }
     public void Repair(){
+        TrimDisplays();
         var ids=new HashSet<string>(Manual.Select(t=>t.Id));
         Rules.RemoveAll(r=>!ids.Contains(r.To));
         if(!ids.Contains(Default))Default=ids.FirstOrDefault();
@@ -177,10 +224,46 @@ public class State {
         var arr=paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var set=new HashSet<string>(arr,StringComparer.OrdinalIgnoreCase);
         if(index>=0)index-=tab.Pins.Take(index).Count(p=>set.Contains(p));
-        foreach(var t in Manual)t.Pins.RemoveAll(p=>set.Contains(p));
+        foreach(var t in Manual){
+            t.Pins.RemoveAll(set.Contains);
+            if(t!=tab)t.Order.RemoveAll(set.Contains);
+        }
         tab.Pins.InsertRange(index<0?tab.Pins.Count:Math.Min(index,tab.Pins.Count),arr);
     }
+    internal void DropItems(Shelf tab,string source,string[] paths,IEnumerable<Entry> current,string before){
+        var moved=paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if(source!=tab.Id)Pin(tab,moved);
+        if(tab.Sort!="默认"||before==null)return;
+        var order=current.Select(e=>e.Path).ToList();
+        int at=order.FindIndex(p=>string.Equals(p,before,StringComparison.OrdinalIgnoreCase));
+        if(at<0)return;
+        var set=new HashSet<string>(moved,StringComparer.OrdinalIgnoreCase);
+        at-=order.Take(at).Count(set.Contains);
+        order.RemoveAll(set.Contains);
+        order.InsertRange(at,moved);
+        tab.Order=order;
+    }
+    internal bool RenameReferences(string oldPath,string newPath,bool directory){
+        bool changed=false;
+        string prefix=oldPath+"\\";
+        foreach(var tab in Manual)foreach(var list in new[]{tab.Pins,tab.Order}){
+            for(int i=0;i<list.Count;i++){
+                var path=list[i];
+                if(!string.Equals(path,oldPath,StringComparison.OrdinalIgnoreCase)&&
+                   !(directory&&path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))continue;
+                string next=newPath+path.Substring(oldPath.Length);
+                if(path==next)continue;
+                list[i]=next;changed=true;
+            }
+        }
+        return changed;
+    }
     public Dictionary<string,List<Entry>> Classify(IEnumerable<Entry> desktop,out int missing){
+        return Classify(desktop,out missing,new Dictionary<string,Entry>(StringComparer.OrdinalIgnoreCase),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),true,null);
+    }
+    internal Dictionary<string,List<Entry>> Classify(IEnumerable<Entry> desktop,out int missing,
+        Dictionary<string,Entry> externalPins,HashSet<string> missingPins,bool allowLocal,Action requestScan){
         missing=0;
         var bins=Manual.ToDictionary(t=>t.Id,t=>new List<Entry>());
         var all=new Dictionary<string,Entry>(StringComparer.OrdinalIgnoreCase);
@@ -189,16 +272,34 @@ public class State {
         foreach(Shelf tab in Manual)foreach(string path in tab.Pins){
             if(!seen.Add(path))continue;
             Entry item;
-            if(!all.TryGetValue(path,out item)){
-                try{item=new Entry(path);}catch{missing++;continue;}
+            if(!all.TryGetValue(path,out item)&&!externalPins.TryGetValue(path,out item)){
+                if(missingPins.Contains(path)){missing++;continue;}
+                if(!allowLocal||path.StartsWith(@"\\",StringComparison.Ordinal)){
+                    if(requestScan!=null)requestScan();
+                    missing++;continue;
+                }
+                try{item=new Entry(path);externalPins[path]=item;}
+                catch{missingPins.Add(path);missing++;continue;}
             }
             bins[tab.Id].Add(item);
         }
+        bool warm=requestScan!=null&&Rules.Any(r=>r.Enabled&&r.Kind=="目标路径");
         foreach(Entry item in all.Values.OrderBy(e=>e.Title,StringComparer.CurrentCultureIgnoreCase)){
             if(seen.Contains(item.Path))continue;
-            Rule rule=Rules.FirstOrDefault(r=>r.Accept(item));
+            // A target rule may have been enabled while the last scan was running.
+            bool cold=warm&&item.Ext==".lnk"&&item.Destination==null&&
+                !Win.TryLinkTarget(item.Path,item.Modified,out item.Destination);
+            if(cold)requestScan();
+            Rule rule=Rules.FirstOrDefault(r=>(!cold||r.Kind!="目标路径")&&r.Accept(item));
             string to=rule==null?Default:rule.To;
             if(to!=null&&bins.ContainsKey(to))bins[to].Add(item);
+        }
+        foreach(var tab in Manual.Where(t=>t.Sort=="默认"&&t.Order.Count!=0)){
+            var rank=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+            for(int i=0;i<tab.Order.Count;i++)rank[tab.Order[i]]=i;
+            bins[tab.Id]=bins[tab.Id].OrderBy(e=>{
+                int index;return rank.TryGetValue(e.Path,out index)?index:int.MaxValue;
+            }).ToList();
         }
         return bins;
     }
@@ -226,6 +327,8 @@ public class State {
             foreach(Shelf t in b.Tabs){
                 if(!ids.Add(t.Id)||string.IsNullOrEmpty(t.Id)||string.IsNullOrWhiteSpace(t.Name)||t.Folder==null||t.Pins==null||(t.Color!=""&&!IsColor(t.Color)))throw new InvalidDataException("标签数据无效");
                 if(t.Folder!=""&&!LocalOrShare(t.Folder)||t.Pins.Any(path=>!LocalOrShare(path)))throw new InvalidDataException("无效的文件引用");
+                if(t.Order==null)t.Order=new List<string>();
+                else t.Order=t.Order.Where(ValidOrderPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             }
         }
         if(Rules.Any(r=>r.Value==null||!Rule.Kinds.Contains(r.Kind)))throw new InvalidDataException("规则数据无效");
@@ -238,6 +341,13 @@ public class State {
         Gap=Math.Max(4,Math.Min(32,Gap));Repair();
     }
     public static bool IsColor(string hex){return hex!=null&&Regex.IsMatch(hex,"^#[0-9a-fA-F]{6}$");}
+    static bool ValidOrderPath(string path){
+        if(!LocalOrShare(path)||path.IndexOfAny(new[]{'*','?',':'},2)>=0)return false;
+        try{return Path.GetFullPath(path).Equals(path,StringComparison.OrdinalIgnoreCase);}
+        catch(ArgumentException){return false;}
+        catch(NotSupportedException){return false;}
+        catch(IOException){return false;}
+    }
     static bool LocalOrShare(string p){return p!=null&&Regex.IsMatch(p,@"^([a-zA-Z]:\\|\\\\[^?.])");}
 }
 public static class Store {
@@ -251,7 +361,7 @@ public static class Store {
     }
     public static State Copy(State s){return Json().Deserialize<State>(Json().Serialize(s));}
     public static void Save(State s,string path){
-        s.Validate();Directory.CreateDirectory(Path.GetDirectoryName(path));
+        s.RememberDisplay();s.Validate();Directory.CreateDirectory(Path.GetDirectoryName(path));
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             File.WriteAllText(temp,Json().Serialize(s),new UTF8Encoding(false));

@@ -29,17 +29,72 @@ static class NewItems {
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     [DllImport("kernel32.dll",EntryPoint="CreateDirectoryW",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
     static extern bool CreateDirectory(string path,IntPtr security);
+    [DllImport("kernel32.dll",EntryPoint="MoveFileW",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+    static extern bool MoveFile(string source,string destination);
+    const string Exists="此位置已有同名文件或文件夹，请换一个名称。";
 
     internal static string Name(string input,Kind kind){
         string stem=input.Trim();
         if(kind.Ext.Length>0&&stem.EndsWith(kind.Ext,StringComparison.OrdinalIgnoreCase))
             stem=stem.Substring(0,stem.Length-kind.Ext.Length);
+        return CheckedName(stem,kind.Ext);
+    }
+    static string CheckedName(string stem,string suffix){
         if(string.IsNullOrWhiteSpace(stem))throw new ArgumentException("请输入名称。");
         if(stem.IndexOfAny(Path.GetInvalidFileNameChars())>=0||stem.EndsWith(".")||stem.EndsWith(" "))
             throw new ArgumentException("名称不能包含路径或 \\ / : * ? \" < > |，结尾不能是点或空格。");
         if(Reserved.IsMatch(stem.Split('.')[0].TrimEnd()))throw new ArgumentException("这是 Windows 保留名称，请换一个名称。");
-        if(stem.Length+kind.Ext.Length>255)throw new ArgumentException("名称太长，请缩短后再试。");
-        return stem+kind.Ext;
+        if(stem.Length+suffix.Length>255)throw new ArgumentException("名称太长，请缩短后再试。");
+        return stem+suffix;
+    }
+    static string RenameSource(Hub app,Entry entry){
+        string source=Path.GetFullPath(entry.Path).TrimEnd('\\');
+        if(Path.GetDirectoryName(source)==null||Recycle.ProtectedPath(source,app.Roots))
+            throw new IOException("不能重命名桌面根目录、用户目录或程序所在目录。");
+        var attr=File.GetAttributes(source);
+        if((attr&FileAttributes.System)!=0)throw new IOException("不能重命名系统项目。");
+        if(((attr&FileAttributes.Directory)!=0)!=entry.Dir)throw new IOException("项目已更改，请刷新后重试。");
+        return source;
+    }
+    internal static string Rename(Hub app,Entry entry,string input){
+        string source=RenameSource(app,entry);
+        bool shortcut=entry.Ext==".lnk"||entry.Ext==".url";
+        string suffix=shortcut?Path.GetExtension(entry.Name):"";
+        if(shortcut&&input!=entry.Title&&input.EndsWith(suffix,StringComparison.OrdinalIgnoreCase))
+            input=input.Substring(0,input.Length-suffix.Length);
+        string name=CheckedName(input,suffix);
+        if(!entry.Dir&&!shortcut&&Path.GetFileNameWithoutExtension(name).Trim().Length==0)
+            throw new ArgumentException("请输入扩展名前的文件名。");
+        string target=Path.Combine(Path.GetDirectoryName(source),name);
+        if(source==target)return source;
+        if(!source.Equals(target,StringComparison.OrdinalIgnoreCase)&&(File.Exists(target)||Directory.Exists(target)))
+            throw new IOException(Exists);
+        // MoveFileW supports case-only directory renames and never replaces a competing target.
+        if(!MoveFile(source,target)){
+            int code=Marshal.GetLastWin32Error();
+            if(code==183||code==80)throw new IOException(Exists);
+            throw new Win32Exception(code);
+        }
+        app.S.RenameReferences(source,target,entry.Dir);
+        app.Save();app.Scan();
+        return target;
+    }
+    internal static void AskRename(Hub app,Entry entry){
+        if(app.Closing||!app.Running)return;
+        string source=RenameSource(app,entry);
+        var name=new TextBox{Text=entry.Title,MaxLength=255};
+        var error=UI.Text("",12,"#AE2A2A");error.TextWrapping=TextWrapping.Wrap;error.Visibility=Visibility.Collapsed;
+        name.TextChanged+=delegate{error.Visibility=Visibility.Collapsed;};
+        name.Loaded+=delegate{
+            name.Focus();
+            int length=entry.Dir||entry.Title!=entry.Name?entry.Title.Length:Path.GetFileNameWithoutExtension(entry.Name).Length;
+            name.Select(0,length>0?length:entry.Title.Length);
+        };
+        var fields=UI.Stack(name,error.Margin(0,6,0,0),UI.Para(Path.GetDirectoryName(source)).Margin(0,10,0,0));
+        UI.Dialog(entry.Dir?"重命名文件夹":"重命名文件",fields,delegate{
+            try{Rename(app,entry,name.Text);return true;}
+            catch(Exception ex){error.Text=ex.Message;error.Visibility=Visibility.Visible;name.Focus();return false;}
+        },app.Settings,450,"重命名");
     }
     internal static string Destination(Hub app,Shelf tab,string current){
         string directory=tab!=null&&tab.Folder!=""?current:app.Roots.FirstOrDefault();
@@ -57,14 +112,13 @@ static class NewItems {
     }
     internal static string Create(string directory,string input,Kind kind){
         string path=Path.Combine(directory,Name(input,kind));
-        const string exists="此位置已有同名文件或文件夹，请换一个名称。";
-        if(File.Exists(path)||Directory.Exists(path))throw new IOException(exists);
+        if(File.Exists(path)||Directory.Exists(path))throw new IOException(Exists);
         if(kind.Ext==""){
             // CreateDirectoryW, unlike Directory.CreateDirectory, fails if a
             // competing process has just created the same folder.
             if(!CreateDirectory(path,IntPtr.Zero)){
                 int code=Marshal.GetLastWin32Error();
-                if(code==183||code==80)throw new IOException(exists);
+                if(code==183||code==80)throw new IOException(Exists);
                 throw new Win32Exception(code);
             }
         }else{

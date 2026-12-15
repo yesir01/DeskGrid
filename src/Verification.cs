@@ -106,6 +106,8 @@ static partial class Verification {
             Check(layout.Groups.All(b=>r.Contains(new Rect(b.X,b.Y,b.W,b.H))),"layout fits negative monitor coordinates "+w);
         }
         VerifyGlass(s);
+        CheckDisplayMemory();
+        CheckMaintenance();
         h.Bind();h.Desk=new Board(h);h.Running=true;
         var points=TaskbarPoints();
         Board desk=h.Desk;desk.Render();desk.Opacity=0;desk.Show();desk.Lower();Drain(400);
@@ -113,11 +115,17 @@ static partial class Verification {
         IntPtr top=Win.IconList();if(top!=IntPtr.Zero)top=Win.GetParent(Win.GetParent(top));
         int ours=ZRank(desk.Handle),desktop=ZRank(top);
         report.Add("Z-order   board "+ours+"   shell "+desktop+"   "+Win.Class(top));
-        Check(desk.IndependentSurface&&GetAncestor(desk.Handle,2)==desk.Handle&&ours>=0&&ours<desktop,"desktop uses a separate top-level surface above Explorer");
+        if(top==IntPtr.Zero){
+            report.Add("SKIP    Explorer icon view unavailable. Checking the pre-Explorer desktop fallback instead.");
+            Check(desk.IndependentSurface&&GetAncestor(desk.Handle,2)==desk.Handle&&ours>=0,"independent top-level surface before Explorer starts");
+        }else Check(desk.IndependentSurface&&GetAncestor(desk.Handle,2)==desk.Handle&&ours>=0&&ours<desktop,"desktop uses a separate top-level surface above Explorer");
         Check(!desk.DisplayReady,"zero-opacity surface cannot request hiding system icons");
         SendMessage(desk.Handle,0x112,new IntPtr(0xF020),IntPtr.Zero);Drain(100);
         Check(!Win.IsIconic(desk.Handle),"desktop rejects standard minimize command");
         VerifyInput(desk,points);
+        PhaseTwoChecks(h,portal);
+        PhaseThreeChecks();
+        CheckInteractions(h);
         RecycleChecks(h);
         CreationChecks(h);
         MagnetChecks(h);
@@ -181,8 +189,9 @@ static partial class Verification {
         h.Watch();AddFiles(data,new[]{"新文档.txt"});Drain(1400);
         Check(h.Files.Count==61&&h.Bins[s.Groups[2].Tabs[0].Id].Count==12,"live watcher detects new file and applies rules");
         string oldFile=Path.Combine(data,"新文档.txt"),newFile=Path.Combine(data,"更新文档.txt");
-        s.Pin(s.Groups[1].Tab,new[]{oldFile});File.Move(oldFile,newFile);Drain(1050);
-        Check(s.Groups[1].Tab.Pins.Contains(newFile),"rename preserves pin");
+        s.Pin(s.Groups[1].Tab,new[]{oldFile});s.Groups[1].Tab.Order.Add(oldFile.ToUpperInvariant());
+        File.Move(oldFile,newFile);Drain(1050);
+        Check(s.Groups[1].Tab.Pins.Contains(newFile)&&s.Groups[1].Tab.Order.Contains(newFile),"watcher rename preserves pin and order");
         Check(Win.IconFor(e)!=null,"Windows shell icon extraction");
         Check(h.Roots.SelectMany(folder=>Entry.Read(folder)).Count()==61,"source folders preserved");
         h.Cleanup();desk.Close();

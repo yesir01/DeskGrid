@@ -64,7 +64,7 @@ partial class GroupView {
         // the current edge and bitmap instead of rebuilding the entire pane.
         if(open&&!reverse)Expand(true);
         else{
-            expanded=open;
+            expanded=open;UpdateHeader();
             if(open)refitPending=true;
         }
         double end=open?Height:Box.HeaderHeight;

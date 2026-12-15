@@ -31,8 +31,17 @@ static partial class Verification {
         Check(paths.All(p=>File.Exists(p)||Directory.Exists(p))&&File.Exists(child),"cancel recycle leaves all items unchanged");
         var state=Store.Copy(h.S);
         state.Pin(state.Manual.First(),new[]{file,child,keep});
+        state.Manual.First().Order.AddRange(new[]{file,child.ToUpperInvariant(),keep});
         Check(Recycle.ForgetPins(state,paths)&&state.Manual.First().Pins.Contains(keep)&&!state.Manual.First().Pins.Contains(child),"remove affected pins only");
-        Recycle.Move(h.Desk.Handle,paths);
+        Check(state.Manual.First().Order.SequenceEqual(new[]{keep}),"recycle removes ordered paths and their descendants only");
+        try{Recycle.Move(h.Desk.Handle,paths);}
+        catch(COMException ex){
+            if(Win.IconList()!=IntPtr.Zero||ex.ErrorCode!=unchecked((int)0x80004004))throw;
+            report.Add("SKIP    Shell recycle aborted on isolated desktop (0x80004004).");
+            Check(File.Exists(link)&&File.ReadAllText(file)=="tmp"&&File.ReadAllText(child)=="child"&&File.ReadAllText(keep)=="stay",
+                "aborted recycle leaves source items intact without a permanent deletion fallback");
+            return;
+        }
         Check(!File.Exists(link)&&!File.Exists(file)&&!Directory.Exists(folder)&&File.ReadAllText(keep)=="stay","shell recycles test file, nested folder and shortcut, leaving shortcut target intact");
     }
 }

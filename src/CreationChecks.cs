@@ -138,6 +138,13 @@ static partial class Verification {
         Check((short)(packed&65535)==-311&&(short)((packed>>16)&65535)==-75,"native desktop menu supports monitors left of or above primary");
         Check(ShellMenu.Show(desk.Handle,new[]{existing},null,true)>0,"Windows native context menu for a file");
         Check(ShellMenu.Show(desk.Handle,new[]{existing,Path.Combine(desktop,doc.DefaultName+doc.Ext)},null,true)>0,"Windows native context menu for a selection");
+        var same=new[]{existing,Path.Combine(desktop.ToUpperInvariant(),doc.DefaultName+doc.Ext)};
+        Check(ShellMenu.MenuPaths(same,existing)==same,"parent directory comparison ignores case");
+        string primary=Path.Combine(nested,"新表格.txt"),notice=null;
+        var mixed=new[]{existing,primary};
+        Check(ShellMenu.MenuPaths(mixed,primary.ToUpperInvariant()).Single()==primary&&
+            ShellMenu.Show(desk.Handle,mixed,null,inspect:true,primary:primary,banner:message=>notice=message)>0&&
+            notice!=null&&notice.Contains("当前项"),"cross-folder shell menu inspects the right-clicked file and issues a notice");
         Check(ShellMenu.Show(desk.Handle,new[]{nested},null,true)>0,"Windows native context menu for a folder item");
         Check(ShellMenu.Show(desk.Handle,null,nested,true)>0,"Windows native context menu for folder background");
     }

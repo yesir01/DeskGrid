@@ -87,6 +87,19 @@ static class Updates {
             return string.Equals(expected.digest,digest,StringComparison.OrdinalIgnoreCase);
         }
     }
+    internal static void CleanupOldDownloads(string directory=null){
+        try{
+            var root=new DirectoryInfo(directory??Path.Combine(Store.Home,"Updates"));
+            if(!root.Exists||(root.Attributes&FileAttributes.ReparsePoint)!=0)return;
+            var cutoff=DateTime.UtcNow.AddHours(-24);
+            foreach(var folder in root.GetDirectories()){
+                try{
+                    if((folder.Attributes&FileAttributes.ReparsePoint)==0&&folder.LastWriteTimeUtc<cutoff)
+                        folder.Delete(true);
+                }catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
     internal static string Fetch(Asset expected,Action<int> progress){
         string dir=Path.Combine(Store.Home,"Updates",Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);

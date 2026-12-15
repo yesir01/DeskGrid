@@ -107,7 +107,15 @@ static class ShellMenu {
         }
         return context;
     }
-    internal static int Show(IntPtr owner,string[] paths,string folder,bool inspect=false){
+    internal static string[] MenuPaths(string[] paths,string primary){
+        if(paths==null||paths.Length<2||
+            !paths.Select(Path.GetDirectoryName).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any())return paths;
+        return new[]{paths.FirstOrDefault(p=>string.Equals(p,primary,StringComparison.OrdinalIgnoreCase))??paths[0]};
+    }
+    internal static int Show(IntPtr owner,string[] paths,string folder,bool inspect=false,string primary=null,Action<string> banner=null){
+        var selection=MenuPaths(paths,primary);
+        if(selection!=paths&&banner!=null)banner("所选项目位于不同文件夹，已为当前项打开系统菜单。");
+        paths=selection;
         var point=Forms.Cursor.Position;
         var context=Bind(paths,folder);
         IntPtr menu=IntPtr.Zero;
@@ -181,12 +189,12 @@ partial class Board {
 partial class GroupView {
     bool pressedShift;
     bool NativeClick{get{return ShellMenu.Requested(pressedShift,ShellMenu.Shift);}}
-    void NativeMenu(string[] paths){
+    void NativeMenu(string[] paths,string primary=null){
         if(paths==null&&!Portal){board.NativeDesktop();return;}
         string folder=Portal?Folder:null;
         HoverMenu(true);
         try{
-            if(ShellMenu.Show(board.Handle,paths,folder)>0)app.Scan();
+            if(ShellMenu.Show(board.Handle,paths,folder,false,primary,board.Banner)>0)app.Scan();
         }catch(Exception ex){
             board.Banner("无法使用 Windows 菜单  ·  "+ex.Message);
         }finally{HoverMenu(false);}

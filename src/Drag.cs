@@ -97,6 +97,7 @@ partial class Board {
     }
     void ClearDrag(){
         Layer.Children.Remove(verticalGuide);Layer.Children.Remove(horizontalGuide);
+        foreach(var view in dragged.Values)Panel.SetZIndex(view,0);
         anchors.Clear();origins.Clear();dragged.Clear();beforeMove.Clear();
         magnet.Clear();LastSnap=new SnapResult();calibrated=Rect.Empty;leavingContact=false;Moving=false;
     }

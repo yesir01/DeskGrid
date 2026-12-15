@@ -132,7 +132,12 @@ partial class GroupView {
         board.Sizing=null;sizingGrip=null;targets=null;widthMagnet=null;
         ApplyResize();
         board.Moving=false;
-        if(!cancel){app.Save();if(app.Settings!=null)app.Settings.Rebuild();}
+        if(!cancel){
+            // Resizing mutates this view in place. Its new dimensions are now
+            // the baseline for a subsequent layout change or restoration.
+            signature=Snapshot();
+            app.Save();if(app.Settings!=null)app.Settings.Rebuild();
+        }
         if(Hover&&expanded&&!IsMouseOver)ScheduleHoverClose();
     }
 }

@@ -10,6 +10,8 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Windows.Media.Animation;
 using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 
 namespace DeskGrid {
@@ -23,7 +25,10 @@ partial class Board:Window {
         set{
             if(moving==value)return;
             moving=value;
-            if(!moving)foreach(var view in Layer.Children.OfType<GroupView>())view.ResumeHoverClose();
+            foreach(var view in Layer.Children.OfType<GroupView>()){
+                view.UpdateHeader();
+                if(!moving)view.ResumeHoverClose();
+            }
         }
     }
     public Dictionary<string,string> Folders=new Dictionary<string,string>(),Queries=new Dictionary<string,string>();
@@ -38,6 +43,7 @@ partial class Board:Window {
     internal DesktopArea Area;
     DateTime nextCheck;
     bool geometryPending;
+    int pendingDpi;
     [StructLayout(LayoutKind.Sequential)] struct WinPos {
         public IntPtr Handle,After;
         public int X,Y,CX,CY;
@@ -104,6 +110,7 @@ partial class Board:Window {
             if(IsPeek&&!Moving)UI.Later(delegate{if(!IsActive&&!Moving&&IsPeek)Peek(false);});
         };
         PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
+            if(e.Key==Key.Escape&&Layer.Children.OfType<GroupView>().Any(v=>v.CancelBand())){e.Handled=true;return;}
             if(Sizing!=null){
                 if(e.Key==Key.Escape){Sizing.CancelResize();e.Handled=true;return;}
                 if(e.Key==Key.LeftAlt||e.Key==Key.RightAlt||e.SystemKey==Key.LeftAlt||e.SystemKey==Key.RightAlt){Sizing.ChangeBypass(true);e.Handled=true;return;}
@@ -113,6 +120,10 @@ partial class Board:Window {
             if(e.Key==Key.Escape&&(Drawing||IsPeek)){Peek(false);e.Handled=true;}
             if(e.Key==Key.Escape){CancelPointer();Chosen.Clear();ShowSelection();}
             if(e.Key==Key.F5){App.Scan();e.Handled=true;}
+            if(IsKeyboardFocused&&e.Key==Key.V&&Keyboard.Modifiers==ModifierKeys.Control&&!Drawing){
+                if(!e.IsRepeat)UI.Try(()=>Recycle.Paste(this,null,null));
+                e.Handled=true;
+            }
         };
         PreviewKeyUp+=delegate(object sender,KeyEventArgs e){
             if(Sizing!=null&&(e.Key==Key.LeftAlt||e.Key==Key.RightAlt||e.SystemKey==Key.LeftAlt||e.SystemKey==Key.RightAlt)){Sizing.ChangeBypass(false);e.Handled=true;return;}
@@ -124,11 +135,13 @@ partial class Board:Window {
         };
         Position();
     }
-    IntPtr Messages(IntPtr w,int msg,IntPtr wp,IntPtr lp,ref bool handled){
+    internal IntPtr Messages(IntPtr w,int msg,IntPtr wp,IntPtr lp,ref bool handled){
         // Normal desktop use must never raise the board above application windows.
         if(msg==0x0046&&!IsPeek&&!placing&&lp!=IntPtr.Zero){
             var pos=(WinPos)Marshal.PtrToStructure(lp,typeof(WinPos));
-            if((pos.Flags&4)==0&&pos.After!=new IntPtr(-2)){
+            // Allow HWND_NOTOPMOST and HWND_BOTTOM, including the fallback while
+            // the shell is rebuilding its desktop after a display change.
+            if((pos.Flags&4)==0&&pos.After!=new IntPtr(-2)&&pos.After!=new IntPtr(1)){
                 pos.Flags|=4;Marshal.StructureToPtr(pos,lp,false);
             }
         }
@@ -139,13 +152,23 @@ partial class Board:Window {
         // WM_SETTINGCHANGE also covers unrelated preferences. Never tear down a
         // live drag or hover for e.g. a keyboard or sound setting notification.
         if(msg==0x7e||msg==0x02e0||msg==0x1a&&(wp.ToInt64()==0x2f||wp.ToInt64()==0x14||wp.ToInt64()==0x43)){
-            if(!geometryPending){
-                geometryPending=true;
-                UI.Later(delegate{geometryPending=false;if(!App.Closing&&App.Running){Material.Reset();Position();Render();}});
-            }
+            SchedulePosition(msg==0x02e0?(int)(wp.ToInt64()&0xffff):0);
         }
-        if(msg==0x112&&(wp.ToInt32()&0xfff0)==0xf020&&!IsPeek){handled=true;UI.Later(Lower);}
+        if(msg==0x112&&(wp.ToInt64()&0xfff0)==0xf020&&!IsPeek){handled=true;UI.Later(Lower);}
         return IntPtr.Zero;
+    }
+    internal void SchedulePosition(int dpi=0){
+        if(dpi>0)pendingDpi=dpi;
+        if(geometryPending)return;
+        geometryPending=true;
+        UI.Later(delegate{
+            geometryPending=false;
+            if(App.Closing)return;
+            Win.RefreshScale(pendingDpi);pendingDpi=0;
+            Material.Reset();Position();
+            if(App.Running)Render();
+            if(App.Settings!=null)App.Settings.Rebuild();
+        });
     }
     public void Position(){Position(DesktopArea.Read());}
     void Position(DesktopArea area){
@@ -153,7 +176,7 @@ partial class Board:Window {
         Area=area;Bounds=DesktopArea.Logical(Area.Extent);
         root.Clip=Area.Clip();
         Left=Bounds.Left;Top=Bounds.Top;Width=Bounds.Width;Height=Bounds.Height;
-        foreach(var b in S.Groups)b.Fit(Area.Closest(new Point(b.X+b.W*.5,b.Y+20)),S.AllHover);
+        if(S.FitDisplay(area))App.Save();
         Area.Apply(Handle);
     }
     void CancelPointer(){
@@ -164,7 +187,7 @@ partial class Board:Window {
         Moving=false;
     }
     public Point Absolute(Point local){return new Point(local.X+Bounds.X,local.Y+Bounds.Y);}
-    public void Place(FrameworkElement v,Box b){Canvas.SetLeft(v,b.X-Bounds.X);Canvas.SetTop(v,b.Y-Bounds.Y);}
+    public void Place(GroupView v,Box b){Canvas.SetLeft(v,b.X-Bounds.X);Canvas.SetTop(v,v.ScreenTop-Bounds.Y);}
     public void Lower(){MaintainDesktop(true);}
     bool PointerStale(){
         return (IsMouseCaptureWithin||Moving||down.HasValue)&&Mouse.LeftButton==MouseButtonState.Released&&
@@ -179,11 +202,13 @@ partial class Board:Window {
         foreach(var view in Layer.Children.OfType<GroupView>())view.RecoverHover();
         if(DateTime.UtcNow>=nextCheck){
             nextCheck=DateTime.UtcNow.AddSeconds(2);
-            var updated=DesktopArea.Read();
-            if(!updated.Parts.SequenceEqual(Area.Parts)){Position(updated);Render();}
-            else{
-                DesktopArea.Edges rect;
-                if(!Win.IsIconic(Handle)&&DesktopArea.GetWindowRect(Handle,out rect)&&rect.Rect!=Area.Extent)Area.Apply(Handle);
+            if(!IsFullscreenAppActive()){
+                var updated=DesktopArea.Read();
+                if(updated.Signature!=Area.Signature)SchedulePosition();
+                else{
+                    DesktopArea.Edges rect;
+                    if(!Win.IsIconic(Handle)&&DesktopArea.GetWindowRect(Handle,out rect)&&rect.Rect!=Area.Extent)Area.Apply(Handle);
+                }
             }
         }
         if(IsPeek)return;
@@ -196,12 +221,35 @@ partial class Board:Window {
     public void Render(){
         if(App.Closing)return;
         if(DraggingGroups||Sizing!=null)CancelPointer();
-        Layer.Children.Clear();Chosen.RemoveWhere(b=>!S.Visible.Contains(b)||b.Locked||S.Lock);
+        Chosen.RemoveWhere(b=>!S.Visible.Contains(b)||b.Locked||S.Lock);
         Layer.Background=IsPeek?UI.Paint("#08132C",.58):S.HideNative&&!App.ReadingInitial&&App.Status==""?UI.Paint("#000000",.005):Brushes.Transparent;
+        var visibleBoxes=S.Visible.Where(b=>!Drawing&&(!Hidden||b.Keep||IsPeek)).ToList();
+        var ids=new HashSet<string>(visibleBoxes.Select(b=>b.Id));
+        var existing=new Dictionary<string,GroupView>();
+        foreach(var view in Layer.Children.OfType<GroupView>().ToList()){
+            if(ids.Contains(view.Group.Id))existing.Add(view.Group.Id,view);
+            else{view.Retire();Layer.Children.Remove(view);}
+        }
         if(Drawing)return;
-        foreach(var b in S.Visible.Where(b=>!Hidden||b.Keep||IsPeek)){
+        // Keep group order (including the last dragged group) without clearing
+        // the canvas or discarding non-group overlays.
+        int index=0;
+        foreach(var b in visibleBoxes){
             b.Fit(Area.Closest(new Point(b.X+b.W*.5,b.Y+20)),S.AllHover);
-            var v=new GroupView(this,b);v.Marked(Chosen.Contains(b));Place(v,b);Layer.Children.Add(v);
+            GroupView v;
+            if(!existing.TryGetValue(b.Id,out v)||!v.Matches(b)){
+                if(v!=null){v.Retire();Layer.Children.Remove(v);}
+                v=new GroupView(this,b);
+            }else{
+                if(v.Portal)v.UpdateMaterial();
+                else v.Refresh();
+            }
+            v.Marked(Chosen.Contains(b));Place(v,b);
+            if(index>=Layer.Children.Count||Layer.Children[index]!=v){
+                if(v.Parent==Layer)Layer.Children.Remove(v);
+                Layer.Children.Insert(index,v);
+            }
+            index++;
         }
         if(!S.Visible.Any()&&!Hidden)Banner("空白桌面  ·  右键拖动绘制分组");
     }
@@ -235,7 +283,7 @@ partial class Board:Window {
         if(!Drawing&&e.ChangedButton==MouseButton.Left&&e.ClickCount==2&&S.Quick){Toggle();e.Handled=true;return;}
         if(IsPeek&&!Drawing&&e.ChangedButton==MouseButton.Left){Peek(false);return;}
         lasso=!Drawing&&e.ChangedButton==MouseButton.Left;
-        if(lasso){foreach(var g in Layer.Children.OfType<GroupView>())g.ClearSelection();
+        if(lasso){Focus();foreach(var g in Layer.Children.OfType<GroupView>())g.ClearSelection();
             if((Keyboard.Modifiers&ModifierKeys.Control)==0){Chosen.Clear();ShowSelection();}
         }
         swiping=e.ChangedButton==MouseButton.Middle;
@@ -269,6 +317,8 @@ partial class Board:Window {
     internal ContextMenu BuildDesktopMenu(Point at){
         ContextMenu m=UI.Menu();
         NewItems.Add(m,this,null,null);
+        Win.SystemMenu(m,this,null);
+        Recycle.AddPaste(m,this,null,null);
         UI.Sep(m);
         UI.Item(m,"新建分组",()=>App.Create(false,null,new Rect(at,new Size(420,300))),null,"\uE710");
         UI.Item(m,"新建文件夹入口",()=>App.Create(true,null,new Rect(at,new Size(430,340))),null,"\uE8B7");
@@ -292,6 +342,30 @@ partial class Board:Window {
         return m;
     }
     public void Reveal(){if(S.RevealMode!=0){Banner(S.RevealMode==1?"悬停查看分组":"已设置为始终遮罩，请从设置关闭");return;}Activate();Revealed=true;Render();}
+    internal Task<List<Tuple<string,string>>> FindPortals(CancellationToken cancel){
+        // Snapshot labels and roots on the dispatcher. A portal may be an inactive tab.
+        var folders=S.Groups.SelectMany(b=>b.Tabs).Where(t=>!string.IsNullOrWhiteSpace(t.Folder))
+            .Select(t=>Tuple.Create(t.Folder,S.Label(t)+"  [文件夹入口]")).ToArray();
+        return Task.Run(delegate{
+            var found=new List<Tuple<string,string>>();
+            foreach(var pair in folders){
+                if(cancel.IsCancellationRequested)break;
+                var dir=pair.Item1;
+                if(dir.Length<3||dir[1]!=':'||dir[2]!='\\')continue;
+                try{
+#if VERIFY
+                    Recycle.CheckFixture(dir);
+#endif
+                    if(new DriveInfo(Path.GetPathRoot(dir)).DriveType==DriveType.Network||!Directory.Exists(dir))continue;
+                    foreach(var entry in Entry.Read(dir)){
+                        if(cancel.IsCancellationRequested)break;
+                        found.Add(Tuple.Create(entry.Path,pair.Item2));
+                    }
+                }catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}
+            }
+            return found;
+        });
+    }
     public void Find(){
         if(IsPeek)Peek(false);
         var search=new TextBox{ToolTip="输入文件名、扩展名或分组名"};
@@ -299,21 +373,46 @@ partial class Board:Window {
         var source=new List<Tuple<string,string>>();
         foreach(var t in S.Manual){
             List<Entry> entries;if(!App.Bins.TryGetValue(t.Id,out entries))continue;
-            foreach(var e in entries)source.Add(Tuple.Create(e.Path,S.Label(t)));
+            string label=S.Label(t);
+            foreach(var e in entries)source.Add(Tuple.Create(e.Path,label));
         }
+        var status=UI.Para("正在读取本地文件夹入口…");
+        Func<string> selectedPath=()=>results.SelectedItem==null?null:(string)((ListBoxItem)results.SelectedItem).Tag;
+        var locate=UI.Btn("打开所在位置",delegate{var path=selectedPath();if(path!=null)Win.Locate(path);});
+        locate.IsEnabled=false;
+        results.SelectionChanged+=delegate{locate.IsEnabled=results.SelectedItem!=null;};
         Action fill=delegate{
+            string keep=selectedPath(),query=search.Text.Trim();
             results.Items.Clear();
-            foreach(var pair in source.Where(x=>(Path.GetFileName(x.Item1)+" "+x.Item2).IndexOf(search.Text.Trim(),StringComparison.CurrentCultureIgnoreCase)>=0).Take(300)){
-                results.Items.Add(new ListBoxItem{Content=UI.Dock(null,UI.Text(Path.GetFileName(pair.Item1)),UI.Text(pair.Item2,11,UI.Muted)).Margin(8,6,8,6),Tag=pair.Item1});
+            foreach(var pair in source.Where(x=>(Path.GetFileName(x.Item1)+" "+x.Item2).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0).Take(300)){
+                var row=new ListBoxItem{Content=UI.Dock(null,UI.Text(Path.GetFileName(pair.Item1)),UI.Text(pair.Item2,11,UI.Muted)).Margin(8,6,8,6),
+                    Tag=pair.Item1,ToolTip=pair.Item1};
+                row.PreviewMouseRightButtonDown+=delegate{row.IsSelected=true;};
+                row.MouseDoubleClick+=delegate(object sender,MouseButtonEventArgs e){if(e.ChangedButton==MouseButton.Left)Window.GetWindow(results).DialogResult=true;};
+                results.Items.Add(row);
+                if(pair.Item1==keep)row.IsSelected=true;
             }
-            results.SelectedIndex=0;
+            if(results.SelectedItem==null&&results.Items.Count!=0)results.SelectedIndex=0;
         };
+        var actions=UI.Menu();
+        UI.Item(actions,"打开",delegate{if(selectedPath()!=null)Window.GetWindow(results).DialogResult=true;});
+        UI.Item(actions,"打开所在位置",delegate{if(selectedPath()!=null)Win.Locate(selectedPath());});
+        UI.Item(actions,"复制路径",delegate{if(selectedPath()!=null)UI.Clip(selectedPath());});
+        results.ContextMenu=actions;
         search.TextChanged+=delegate{fill();};search.Loaded+=delegate{search.Focus();};
         search.PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(e.Key==Key.Down){results.Focus();e.Handled=true;}};
-        results.MouseDoubleClick+=delegate{if(results.SelectedItem!=null)Window.GetWindow(results).DialogResult=true;};
         fill();
-        if(UI.Dialog("搜索桌面与固定项目",UI.Stack(search,UI.Para("按名称或分组筛选。文件夹入口可在各自的搜索框内查找。"),results),()=>results.SelectedItem!=null,null,610,"打开")&&results.SelectedItem!=null)
-            Win.Open((string)((ListBoxItem)results.SelectedItem).Tag);
+        var stop=new CancellationTokenSource();
+        var cancel=stop.Token;
+        FindPortals(cancel).ContinueWith(task=>UI.Later(delegate{
+            if(cancel.IsCancellationRequested)return;
+            if(task.Status==TaskStatus.RanToCompletion)source.AddRange(task.Result);
+            status.Text="按名称或分组筛选，最多显示 300 项。";fill();
+        }));
+        try{
+            if(UI.Dialog("搜索桌面、固定项目和文件夹入口",UI.Stack(search,UI.Dock(null,status,locate).Margin(0,6,0,6),results),
+                ()=>selectedPath()!=null,null,660,"打开")&&selectedPath()!=null)Win.Open(selectedPath());
+        }finally{stop.Cancel();stop.Dispose();}
     }
 }
 }

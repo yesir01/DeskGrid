@@ -1,17 +1,14 @@
 ﻿using System;
 using System.Linq;
 using System.Collections.Generic;
-using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using System.Runtime.InteropServices;
-using Microsoft.Win32;
-using Forms=System.Windows.Forms;
 
 namespace DeskGrid {
-static class Frost {
+static partial class Frost {
     // DWM provides the settings window backdrop. The desktop uses blurred
     // wallpaper pixels only, so unrelated application content is never sampled.
     [StructLayout(LayoutKind.Sequential)] struct Margins{public int L,R,T,B;}
@@ -32,68 +29,38 @@ static class Frost {
             return true;
         }catch{return false;}
     }
-    static BitmapSource source,noise;
-    static DateTime next;
-    static string stamp,mode="10";
-    static Color desktop=Colors.Black;
-    static readonly Dictionary<string,BitmapSource> cache=new Dictionary<string,BitmapSource>();
-    static readonly Dictionary<string,BitmapSource> surfaces=new Dictionary<string,BitmapSource>();
-    public static void Reset(){next=DateTime.MinValue;stamp=null;source=null;cache.Clear();surfaces.Clear();}
-    internal static void UseFixture(BitmapSource bitmap){
-        if(!Program.Test)throw new InvalidOperationException();
-        Reset();source=bitmap;mode="10";
-    }
-    static void Update(){
-        if(Program.Test||DateTime.UtcNow<next)return;
-        next=DateTime.UtcNow.AddSeconds(15);
-        try{
-            var bg=System.Drawing.SystemColors.Desktop;desktop=Color.FromRgb(bg.R,bg.G,bg.B);
-            const string key=@"HKEY_CURRENT_USER\Control Panel\Desktop";
-            string path=Registry.GetValue(key,"WallPaper","") as string;
-            string style=Convert.ToString(Registry.GetValue(key,"WallpaperStyle","10"));
-            if(Convert.ToString(Registry.GetValue(key,"TileWallpaper","0"))=="1")style="tile";
-            if(string.IsNullOrWhiteSpace(path)||path.StartsWith(@"\\")||!File.Exists(path)){
-                if(source!=null){source=null;cache.Clear();surfaces.Clear();stamp=null;}
-                return;
-            }
-            string id=path+"|"+File.GetLastWriteTimeUtc(path).Ticks+"|"+style;
-            if(stamp==id)return;
-            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
-                var pic=new BitmapImage();
-                pic.BeginInit();pic.DecodePixelWidth=720;pic.CacheOption=BitmapCacheOption.OnLoad;
-                pic.CreateOptions=BitmapCreateOptions.IgnoreColorProfile;pic.StreamSource=file;pic.EndInit();
-                if(pic.PixelHeight>8192)throw new InvalidDataException();
-                pic.Freeze();source=pic;
-            }
-            mode=style;stamp=id;cache.Clear();surfaces.Clear();
-        }catch{source=null;cache.Clear();surfaces.Clear();stamp=null;}
-    }
-    static Rect Monitor(Box b){
-        var pt=new System.Drawing.Point((int)((b.X+b.W*.5)*Win.Scale),(int)((b.Y+20)*Win.Scale));
-        return mode=="22"?Win.Virtual:DesktopArea.Logical(Forms.Screen.FromPoint(pt).Bounds);
-    }
-    // Make a reduced-resolution copy of the wallpaper in screen coordinates.
+    static BitmapSource noise;
+    static readonly Dictionary<Tuple<Rect,int>,BitmapSource> cache=new Dictionary<Tuple<Rect,int>,BitmapSource>();
+    static readonly Dictionary<Rect,BitmapSource> surfaces=new Dictionary<Rect,BitmapSource>();
     static BitmapSource Surface(Rect screen){
+        BitmapSource found;
+        if(surfaces.TryGetValue(screen,out found))return found;
         double scale=Math.Min(.4,720/Math.Max(screen.Width,screen.Height));
         int w=Math.Max(1,(int)Math.Round(screen.Width*scale)),h=Math.Max(1,(int)Math.Round(screen.Height*scale));
-        string key=w+"x"+h;
-        BitmapSource found;
-        if(surfaces.TryGetValue(key,out found))return found;
+        var picture=ForScreen(screen);
+        var result=Surface(picture.Image,picture.Pixels,mode,desktop,w,h,scale/Win.Scale);
+        surfaces[screen]=result;return result;
+    }
+    // Native pixel dimensions are independent of WPF DPI metadata and decode size.
+    internal static BitmapSource Surface(BitmapSource image,Size pixels,Position position,Color background,
+        int w,int h,double pixelScale){
         var v=new DrawingVisual();
         using(var dc=v.RenderOpen()){
             var bounds=new Rect(0,0,w,h);
-            dc.DrawRectangle(new SolidColorBrush(desktop),null,bounds);
-            if(source!=null){
-                double zoom=mode=="6"?Math.Min((double)w/source.PixelWidth,(double)h/source.PixelHeight):
-                    Math.Max((double)w/source.PixelWidth,(double)h/source.PixelHeight);
-                double a=source.PixelWidth*zoom,b=source.PixelHeight*zoom;
-                var dest=mode=="2"?bounds:new Rect((w-a)/2,(h-b)/2,a,b);
-                dc.DrawImage(source,dest);
+            dc.DrawRectangle(new SolidColorBrush(background),null,bounds);
+            if(position==Position.Tile){
+                var tile=new ImageBrush(image){TileMode=TileMode.Tile,Stretch=Stretch.Fill,
+                    ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,pixels.Width*pixelScale,pixels.Height*pixelScale)};
+                dc.DrawRectangle(tile,null,bounds);
+            }else{
+                double zoom=position==Position.Center?pixelScale:position==Position.Fit?
+                    Math.Min(w/pixels.Width,h/pixels.Height):Math.Max(w/pixels.Width,h/pixels.Height);
+                double a=pixels.Width*zoom,b=pixels.Height*zoom;
+                dc.DrawImage(image,position==Position.Stretch?bounds:new Rect((w-a)/2,(h-b)/2,a,b));
             }
         }
-        var image=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
-        image.Render(v);image.Freeze();surfaces[key]=image;
-        return image;
+        var result=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
+        result.Render(v);result.Freeze();return result;
     }
     // Three horizontal/vertical box passes approximate a Gaussian. Sliding
     // sums and clamped edges keep cost independent of the chosen blur radius.
@@ -123,7 +90,7 @@ static class Frost {
     static BitmapSource Blurred(Rect screen,int amount){
         var input=Surface(screen);
         int radius=Math.Max(1,(int)Math.Round(amount*input.PixelWidth/screen.Width));
-        string key=input.PixelWidth+"x"+input.PixelHeight+"|"+radius;
+        var key=Tuple.Create(screen,radius);
         BitmapSource v;
         if(!cache.TryGetValue(key,out v)){
             v=Blur(input,radius);
@@ -138,10 +105,12 @@ static class Frost {
         noise=BitmapSource.Create(96,96,96,96,PixelFormats.Gray8,null,data,96);
         noise.Freeze();return noise;
     }
+    static Rect Viewbox(Rect screen,Rect box){
+        return new Rect((box.X-screen.X)/screen.Width,(box.Y-screen.Y)/screen.Height,box.Width/screen.Width,box.Height/screen.Height);
+    }
     static ImageBrush Crop(BitmapSource image,Rect screen,Rect box){
         return new ImageBrush(image){ViewboxUnits=BrushMappingMode.RelativeToBoundingBox,
-            Viewbox=new Rect((box.X-screen.X)/screen.Width,(box.Y-screen.Y)/screen.Height,box.Width/screen.Width,box.Height/screen.Height),
-            Stretch=Stretch.Fill};
+            Viewbox=Viewbox(screen,box),Stretch=Stretch.Fill};
     }
     public static Brush Rim(){
         var rim=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(.76,1)};
@@ -164,16 +133,44 @@ static class Frost {
             Center=new Point(1,1.1),GradientOrigin=new Point(1,1.1),RadiusX=.65*spread,RadiusY=spread};
         dc.DrawRectangle(reflection,null,bounds);
     }
-    public static bool UsesWallpaper{get{Update();return source!=null;}}
     public static Brush Pane(Box box,double actualHeight,double? top){
         Update();
-        var screen=Monitor(box);
         var rect=new Rect(box.X,top??box.Y,box.W,actualHeight>0?actualHeight:box.H);
+        ImageBrush crop;
+        var brush=BuildPane(box,rect,Monitor(box),out crop);
+        brush.Freeze();return brush;
+    }
+    // Each live view owns its crop. All views share frozen wallpaper pixels.
+    internal sealed class LivePane {
+        DrawingBrush brush;
+        ImageBrush crop;
+        int version;
+        Rect last,screen;
+        double opacity;
+        int blur;
+        bool light;
+        string color;
+        internal Brush Get(Box box,double height,double top){
+            Update();
+            var rect=new Rect(box.X,top,box.W,height);
+            var monitor=Monitor(box);
+            if(brush==null||version!=revision||last.Size!=rect.Size||opacity!=box.Opacity||
+                blur!=box.Blur||light!=box.Light||color!=box.Color||screen!=monitor){
+                screen=monitor;
+                brush=BuildPane(box,rect,screen,out crop);
+                if(crop==null)brush.Freeze();
+                version=revision;opacity=box.Opacity;blur=box.Blur;light=box.Light;color=box.Color;
+            }else if(crop!=null&&last!=rect)crop.Viewbox=Viewbox(screen,rect);
+            last=rect;return brush;
+        }
+    }
+    static DrawingBrush BuildPane(Box box,Rect rect,Rect screen,out ImageBrush crop){
+        crop=ForScreen(screen)==null?null:Crop(Blurred(screen,box.Blur),screen,rect);
         var local=new Rect(0,0,rect.Width,rect.Height);
         double opacity=box.Opacity/100;
         var group=new DrawingGroup();
         using(var dc=group.Open()){
-            if(source!=null)dc.DrawRectangle(Crop(Blurred(screen,box.Blur),screen,rect),null,local);
+            if(crop!=null)dc.DrawRectangle(crop,null,local);
             else SolidLight(dc,local,box);
             // Keep icons and text on the separate sharp foreground layer.
             dc.DrawRectangle(UI.Paint(box.Color,(box.Light?.4:.21)+.43*opacity),null,local);
@@ -186,11 +183,10 @@ static class Frost {
             var grain=new ImageBrush(Grain()){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,72,72),Opacity=.032,Stretch=Stretch.Fill};
             dc.DrawRectangle(grain,null,local);
         }
-        var brush=new DrawingBrush(group){Stretch=Stretch.Fill,Opacity=source==null?Math.Min(1,opacity*1.17):1-Math.Pow(1-opacity,2.35)};
-        brush.Freeze();return brush;
+        return new DrawingBrush(group){Stretch=Stretch.Fill,Opacity=crop==null?Math.Min(1,opacity*1.17):1-Math.Pow(1-opacity,2.35)};
     }
     public static Brush Preview(Rect screen,Rect area){
-        Update();if(source==null)return new SolidColorBrush(desktop);
+        Update();if(ForScreen(screen)==null)return new SolidColorBrush(desktop);
         return Crop(Surface(screen),screen,area);
     }
 }

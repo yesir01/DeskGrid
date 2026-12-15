@@ -55,7 +55,7 @@ partial class GroupView {
         if(leave!=null&&leave.IsEnabled)ScheduleHoverClose();
     }
     internal void HoverMenu(bool open){
-        blocked=open;
+        blocked=open;UpdateHeader();
         if(open)CancelHoverClose();else ScheduleHoverClose();
     }
 }

@@ -20,6 +20,8 @@ static class LoginFrame {
     static readonly object gate=new object();
     static int revision;
     static bool pending;
+    internal static bool Pending{get{return pending;}}
+    internal const int DelaySeconds=18;
     static DateTime due;
     static readonly List<IntPtr> windows=new List<IntPtr>();
     internal static bool Active{get{return windows.Count!=0;}}
@@ -33,20 +35,27 @@ static class LoginFrame {
     }
     internal static void Queue(){
         if(Program.Test)return;
-        pending=true;due=DateTime.UtcNow.AddSeconds(2);
+        pending=true;due=DateTime.UtcNow.AddSeconds(DelaySeconds);
     }
     internal static bool Eligible(Board b){
         return b!=null&&!b.S.Private&&!b.S.StartPeek&&b.S.HideNative&&!b.Hidden&&!b.Drawing&&!b.IsPeek&&
             !b.S.Visible.Any(g=>g.Private)&&b.S.Visible.Any()&&b.S.Visible.Count()<=64;
     }
-    internal static void TrySave(Hub app){
-        if(Program.Test||!pending||DateTime.UtcNow<due)return;
+    internal static void TrySave(Hub app,bool ending=false){
+        if(Program.Test||!pending)return;
         var b=app.Desk;
+        if(!ending){
+            if(b!=null&&(b.Moving||b.Sizing!=null||b.IsMouseCaptureWithin||
+                b.Layer.Children.OfType<GroupView>().Any(v=>v.InTransition||v.HoverOpen||v.IsMouseOver))){
+                Queue();return;
+            }
+            if(DateTime.UtcNow<due)return;
+        }
         if(!app.DirectEnabled||!Eligible(b)){Forget();return;}
         due=DateTime.UtcNow.AddSeconds(3);
         if(app.ReadingInitial||!b.DisplayReady||b.Moving||b.Sizing!=null||b.Chosen.Count!=0||
            b.Queries.Values.Any(q=>!string.IsNullOrEmpty(q))||b.Folders.Count>0||app.Icons.Loading||
-           b.Layer.Children.OfType<GroupView>().Any(v=>v.InTransition||v.HoverOpen||v.IsMouseOver))return;
+           b.Layer.Children.OfType<GroupView>().Any(v=>v.InTransition||v.HoverOpen))return;
         pending=false;
         try{
             if(!File.Exists(Store.FileName))return;
@@ -54,20 +63,22 @@ static class LoginFrame {
             lock(gate)version=++revision;
             byte[] bytes=Render(b);
             if(bytes==null)return;
-            Task.Run(delegate{
-                try{
-                    var encrypted=Encode(bytes);
-                    string temp=Cache+"."+Guid.NewGuid().ToString("N")+".tmp";
-                    try{
-                        File.WriteAllBytes(temp,encrypted);
-                        lock(gate){
-                            if(revision!=version)return;
-                            if(File.Exists(Cache))File.Replace(temp,Cache,null);
-                            else File.Move(temp,Cache);
-                        }
-                    }finally{if(File.Exists(temp))File.Delete(temp);}
-                }catch(Exception ex){Program.Log(ex);}
-            });
+            if(ending)WriteFrame(bytes,version);
+            else Task.Run(()=>WriteFrame(bytes,version));
+        }catch(Exception ex){Program.Log(ex);}
+    }
+    static void WriteFrame(byte[] bytes,int version){
+        try{
+            var encrypted=Encode(bytes);
+            string temp=Cache+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                File.WriteAllBytes(temp,encrypted);
+                lock(gate){
+                    if(revision!=version)return;
+                    if(File.Exists(Cache))File.Replace(temp,Cache,null);
+                    else File.Move(temp,Cache);
+                }
+            }finally{if(File.Exists(temp))File.Delete(temp);}
         }catch(Exception ex){Program.Log(ex);}
     }
     static byte[] Fingerprint(){

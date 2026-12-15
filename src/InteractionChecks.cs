@@ -63,16 +63,25 @@ static partial class Verification {
         var dot=icon.TranslatePoint(new Point(icon.ActualWidth/2,icon.ActualHeight/2),d);
         var hit=d.InputHitTest(dot) as DependencyObject;
         Check(hit!=null&&(hit==icon||icon.IsAncestorOf(hit)),"WPF hit test reaches group button inside working area");
-        Win.SetWindowPos(d.Handle,IntPtr.Zero,0,0,0,0,0x13);Drain(40);
         IntPtr shell=Win.IconList();
+        Window witness=null;
         if(shell!=IntPtr.Zero)shell=Win.GetParent(Win.GetParent(shell));
+        else{
+            witness=new Window{Width=40,Height=40};HideTestWindow(witness);d.Lower();
+        }
+        Win.SetWindowPos(d.Handle,IntPtr.Zero,0,0,0,0,0x13);Drain(40);
         int desktop=ZRank(shell),board=ZRank(d.Handle);
-        Check(d.IndependentSurface&&board>=0&&board<desktop&&desktop-board<=8,"independent desktop stays above Explorer and below applications after attempted raise");
+        IntPtr appWindow=witness==null?IntPtr.Zero:new System.Windows.Interop.WindowInteropHelper(witness).Handle;
+        if(witness!=null)Check(d.IndependentSurface&&ZRank(appWindow)>=0&&board>ZRank(appWindow),"pre-Explorer fallback stays below an application after attempted raise");
+        else Check(d.IndependentSurface&&board>=0&&board<desktop&&desktop-board<=8,"independent desktop stays above Explorer and below applications after attempted raise");
         d.Peek(true);Drain(80);CheckTaskbar(d,"Peek",pts);
         Check(d.IndependentSurface&&d.Topmost&&GetAncestor(d.Handle,2)==d.Handle,"peek keeps a separate presentation surface");
         d.Draw();Drain(80);CheckTaskbar(d,"Draw",pts);
         d.Peek(false);Drain(100);CheckTaskbar(d,"Restored",pts);
-        Check(d.IndependentSurface&&ZRank(d.Handle)<ZRank(shell),"return from peek restores independent desktop ordering");
+        if(witness!=null){
+            Check(d.IndependentSurface&&ZRank(appWindow)>=0&&ZRank(d.Handle)>ZRank(appWindow),"return from peek restores pre-Explorer bottom placement");
+            witness.Close();
+        }else Check(d.IndependentSurface&&ZRank(d.Handle)<ZRank(shell),"return from peek restores independent desktop ordering");
         Check(!d.Topmost&&(Win.GetWindowLong(d.Handle,-20)&8)==0&&!d.IsMouseCaptureWithin,"exit Peek releases topmost and mouse capture");
         var left=new PixelRect(-1920,0,1920,1040);
         var right=new PixelRect(0,72,2560,1368);

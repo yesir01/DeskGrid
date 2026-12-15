@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -30,6 +31,7 @@ sealed class DesktopArea {
     [DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr h);
     public readonly PixelRect[] Parts;
     public readonly PixelRect Extent;
+    public readonly string Signature;
     public static IEnumerable<PixelRect> Bars(){
         foreach(string cls in new[]{"Shell_TrayWnd","Shell_SecondaryTrayWnd"}){
             IntPtr w=IntPtr.Zero;Edges r;
@@ -56,9 +58,11 @@ sealed class DesktopArea {
         return PixelRect.FromLTRB(l,t,r,b);
     }
     public DesktopArea(IEnumerable<PixelRect> parts){
-        Parts=parts.Where(r=>r.Width>0&&r.Height>0).OrderBy(r=>r.X).ThenBy(r=>r.Y).ToArray();
+        Parts=parts.Where(r=>r.Width>0&&r.Height>0).OrderBy(r=>r.X).ThenBy(r=>r.Y).ThenBy(r=>r.Width).ThenBy(r=>r.Height).ToArray();
         if(Parts.Length==0)throw new InvalidOperationException("没有可用的桌面工作区。");
         Extent=Parts.Aggregate(PixelRect.Union);
+        Signature=Win.Scale.ToString("R",CultureInfo.InvariantCulture)+"|"+string.Join("|",Parts.Select(r=>
+            string.Format(CultureInfo.InvariantCulture,"{0},{1},{2},{3}",r.X,r.Y,r.Width,r.Height)));
     }
     public static DesktopArea Read(){
         var bars=Bars().ToArray();var parts=new List<PixelRect>();

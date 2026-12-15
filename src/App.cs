@@ -15,12 +15,12 @@ using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("桌格 DeskGrid")]
 [assembly:AssemblyDescription("Windows 桌面分区与文件夹入口")]
-[assembly:AssemblyVersion(DeskGrid.Program.ReleaseVersion)]
+[assembly:AssemblyVersion(DeskGrid.Program.ReleaseVersion+".0")]
 [assembly:AssemblyFileVersion(DeskGrid.Program.ReleaseVersion)]
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.1.1";
+    internal const string ReleaseVersion="2.2.0";
     internal static bool Test,Login;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -59,7 +59,6 @@ static class Program {
                 if(Test){UI.Theme();return Verification.Run(app);}
 #endif
                 h=new Hub();
-                var initial=h.ReadFiles();
                 UI.Theme();
                 app.SessionEnding+=delegate{h.EndSession();};
                 app.Exit+=delegate{h.Cleanup();};
@@ -69,7 +68,7 @@ static class Program {
                     if(h.Desk!=null)h.Desk.Hide();
                     UI.Error("操作未完成，已暂停并尝试还原桌面图标。\n"+e.Exception.Message);
                 };
-                h.Signal=signal;h.Start(initial);
+                h.Signal=signal;h.Start();
                 return app.Run();
             }
         }catch(Exception ex){
@@ -88,7 +87,7 @@ static class Program {
         try{File.AppendAllText(Path.Combine(Store.Home,"error.log"),DateTime.Now+" "+ex+Environment.NewLine,Encoding.UTF8);}catch{}
     }
 }
-class Hub {
+partial class Hub {
     public State S;
     public Board Desk;
     public Center Settings;
@@ -120,10 +119,15 @@ class Hub {
         }
     }
     public void EndSession(){
-        if(!Program.Test)Win.EndSession(!autoKnown?Running&&S.HideNative:DirectEnabled);
+        if(!Program.Test){
+            // Save the final layout before fingerprinting it for the next logon.
+            if(save.IsEnabled)Flush();
+            if(DirectEnabled&&LoginFrame.Pending)LoginFrame.TrySave(this,true);
+            Win.EndSession(!autoKnown?Running&&S.HideNative:DirectEnabled);
+        }
         Cleanup();
     }
-    int counter;
+    int counter,wallpaperRevision;
     DateTime day;
     readonly string[] hotNames={"快速查看","隐藏 / 显示","绘制分组","上一页","下一页","隐私模式","查找项目"};
     public static string Shortcut(int k){return k==0?"已停用":"Ctrl + Alt + "+(k==37?"←":k==39?"→":k>=48&&k<=57?((char)k).ToString():((Forms.Keys)k).ToString());}
@@ -132,7 +136,6 @@ class Hub {
         save=UI.Timer(360,Flush);refresh=UI.Timer(350,Scan);tick=UI.Timer(600,Tick);
     }
     public void Start(Task<FileScan> initial=null){
-        if(initial==null)initial=ReadFiles();
         bool first=!File.Exists(Store.FileName);
         if(!first)try{S=Store.Read(Store.FileName);}
         catch(Exception ex){
@@ -141,6 +144,7 @@ class Hub {
             catch{first=true;UI.Error("配置文件无法读取。已保留原文件，请从快照恢复。");}
         }
         if(first)S=State.Initial(Win.Work);
+        if(initial==null)initial=ReadFiles();
         Desk=new Board(this);
         if(LoginFrame.Active)Desk.ContentRendered+=delegate{LoginFrame.Close();};
         if(Program.Test)Desk.Opacity=0;
@@ -158,6 +162,7 @@ class Hub {
         // disk watchers. A slow desktop directory must never block the board.
         UI.Later(delegate{
             if(Closing)return;
+            if(!Program.Test)Task.Run(()=>Updates.CleanupOldDownloads());
             SetupTray();
             Watch();
             try{Win.DefaultStartup();}catch(Exception ex){
@@ -195,7 +200,7 @@ class Hub {
         if(Settings!=null)Settings.Rebuild();
     }
     public void ScreenChanged(object sender,EventArgs args){
-        UI.Later(delegate{if(Closing)return;Desk.Position();Changed();});
+        UI.Later(delegate{if(!Closing)Desk.SchedulePosition();});
     }
     void Tick(){
         if(SetupSignal!=null&&SetupSignal.WaitOne(0)){
@@ -213,12 +218,20 @@ class Hub {
         }
         if(day!=DateTime.Today){day=DateTime.Today;UI.Try(()=>Store.Daily(S));Scan();}
         if(++counter%10==0){
+            Frost.Update();
+            if(wallpaperRevision!=Frost.Revision){
+                wallpaperRevision=Frost.Revision;
+                foreach(var view in Desk.Layer.Children.OfType<GroupView>())view.UpdateMaterial();
+            }
             if(counter%100==0)UpdateLogin();
             if(S.HideNative&&Status=="")SyncNativeIcons();
             if(Watches.Count==0||counter%100==0)Scan();
         }
     }
-    public void Save(){if(!Program.Test&&(Running||File.Exists(Store.FileName)))save.Again();}
+    public void Save(){
+        S.RememberDisplay();
+        if(!Program.Test&&(Running||File.Exists(Store.FileName)))save.Again();
+    }
     public void Flush(){
         save.Stop();if(Program.Test)return;
         try{
@@ -228,12 +241,22 @@ class Hub {
         }catch(Exception ex){Program.Log(ex);UI.Error("布局保存失败\n"+ex.Message);}
     }
     public void Changed(bool rescan=false){
-        Save();Bind();
+        // Bulk changes (including a restored layout) already request a scan.
+        // Never probe a whole imported set of local drives on the dispatcher.
+        Save();Bind(!rescan&&!ReadingInitial);
         if(Running)Desk.Render();
         if(Settings!=null)Settings.Rebuild();
         if(rescan){Watch();refresh.Again();}
     }
-    public void Bind(){int n;Bins=S.Classify(Files,out n);Missing=n;}
+    internal Dictionary<string,Entry> ExternalPins=new Dictionary<string,Entry>(StringComparer.OrdinalIgnoreCase);
+    internal HashSet<string> MissingPins=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public void Bind(){Bind(!ReadingInitial);}
+    void Bind(bool allowLocal){
+        int n;bool incomplete=false;
+        Bins=S.Classify(Files,out n,ExternalPins,MissingPins,allowLocal,delegate{incomplete=true;});
+        Missing=n;
+        if(incomplete&&Running&&!Closing&&!busy&&!refresh.IsEnabled)refresh.Again();
+    }
     void StopWatch(){foreach(var w in Watches)w.Dispose();Watches.Clear();}
     public void Watch(){
         StopWatch();
@@ -252,24 +275,39 @@ class Hub {
     void OnRename(object sender,RenamedEventArgs e){
         UI.Later(delegate{
             if(Closing)return;
-            foreach(var t in S.Manual)for(int i=0;i<t.Pins.Count;i++)
-                if(string.Equals(t.Pins[i],e.OldFullPath,StringComparison.OrdinalIgnoreCase)){t.Pins[i]=e.FullPath;Save();}
+            if(S.RenameReferences(e.OldFullPath,e.FullPath,Directory.Exists(e.FullPath)))Save();
             refresh.Again();
         });
     }
     internal sealed class FileScan {
         internal readonly List<Entry> Files=new List<Entry>();
         internal readonly List<string> Errors=new List<string>();
+        internal readonly HashSet<string> Pins=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        internal readonly Dictionary<string,Entry> ExternalPins=new Dictionary<string,Entry>(StringComparer.OrdinalIgnoreCase);
+        internal readonly HashSet<string> MissingPins=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     }
     internal Task<FileScan> ReadFiles(){
+        // Only the dispatcher reads the mutable layout. Workers own all scan results.
         string[] roots=Roots.ToArray();
+        var result=new FileScan();
+        if(S!=null)result.Pins.UnionWith(S.Manual.SelectMany(t=>t.Pins));
+        bool targets=S!=null&&S.Rules.Any(r=>r.Enabled&&r.Kind=="目标路径");
         return Task.Run(delegate{
-            var result=new FileScan();
             foreach(string root in roots.Distinct(StringComparer.OrdinalIgnoreCase)){
                 if(string.IsNullOrEmpty(root))continue;
                 try{result.Files.AddRange(Entry.Read(root,true));}
                 catch(Exception ex){result.Errors.Add(ex.Message);}
             }
+            if(result.Pins.Count!=0){
+                var desktop=new HashSet<string>(result.Files.Select(e=>e.Path),StringComparer.OrdinalIgnoreCase);
+                foreach(string path in result.Pins){
+                    if(desktop.Contains(path))continue;
+                    try{result.ExternalPins[path]=new Entry(path);}
+                    catch{result.MissingPins.Add(path);}
+                }
+            }
+            if(targets)foreach(var item in result.Files.Concat(result.ExternalPins.Values))
+                if(item.Ext==".lnk")item.Target();
             return result;
         });
     }
@@ -291,7 +329,16 @@ class Hub {
         bool updateSurface=ReadingInitial||Status!=""||result.Errors.Count>0;
         if(!Program.Test&&Running&&DirectEnabled&&(ReadingInitial||result.Files.Count!=Files.Count||
             !result.Files.Select(e=>e.Path+e.Modified.Ticks).SequenceEqual(Files.Select(e=>e.Path+e.Modified.Ticks))))LoginFrame.Queue();
-        Files=result.Files;Status=string.Join(" ",result.Errors);ReadingInitial=false;Bind();
+        // A pin added after this scan started may already have been read once by Bind.
+        // Keep that answer until a scan covering the new pin replaces it.
+        foreach(string path in S.Manual.SelectMany(t=>t.Pins)){
+            if(result.Pins.Contains(path))continue;
+            Entry known;
+            if(ExternalPins.TryGetValue(path,out known))result.ExternalPins[path]=known;
+            else if(MissingPins.Contains(path))result.MissingPins.Add(path);
+        }
+        ExternalPins=result.ExternalPins;MissingPins=result.MissingPins;
+        Files=result.Files;Status=string.Join(" ",result.Errors);ReadingInitial=false;Bind(false);
         if(Running){
             if(Status!="")Win.NativeIcons(false);
             if(updateSurface){Desk.Render();UI.Later(SyncNativeIcons);}
@@ -380,10 +427,10 @@ class Hub {
                 Conflicts+=hotNames[i]+"  ";
         }
     }
-    IntPtr Handle(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){
+    internal IntPtr Handle(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){
         if(msg==0x312&&Running){
             handled=true;
-            switch(w.ToInt32()-130){
+            switch(w.ToInt64()-130){
                 case 0:Desk.Peek(!Desk.IsPeek);break;
                 case 1:Desk.Toggle();break;
                 case 2:Desk.Draw();break;
@@ -395,9 +442,9 @@ class Hub {
         }
         return IntPtr.Zero;
     }
-    public void Quit(){if(Copies>0){UI.Error("正在复制文件，请在复制完成后退出。");return;}Cleanup();Application.Current.Shutdown();}
+    public void Quit(){if(Copies>0){UI.Error("正在处理文件，请在操作完成后退出。");return;}Cleanup();Application.Current.Shutdown();}
     public void Cleanup(){
-        if(Closing)return;Closing=true;tick.Stop();refresh.Stop();
+        if(Closing)return;Closing=true;tick.Stop();refresh.Stop();Icons.Stop();
         LoginFrame.Close();
         Win.NativeIcons(false);
         if(save.IsEnabled)Flush();StopWatch();
