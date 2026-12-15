@@ -12,7 +12,7 @@
 
 ## 安装与更新
 
-**升级到 2.1.0.1**　此版本修复了分组拖动和悬停展开偶尔失效的问题，并减少重复刷新时的内存分配。2.0.0 和 2.1.0 的更新器只能识别三段版本号，请手动[下载安装包](https://github.com/yesir01/DeskGrid/releases/latest)并安装到原目录。升级后支持三段和四段版本号。
+**2.1.1**　修复了分组拖动和悬停展开偶尔失效的问题，并减少重复刷新时的内存分配。旧版用户可在设置中点击左下角的版本号检查更新。
 
 1. 在最新正式版的附件中下载 `DeskGrid-Setup-版本号-x64.exe`。需要 Windows x64 和 .NET Framework 4.8。本版未做 Authenticode 签名，请确认下载来源。
 2. 双击安装程序，在当前账户下选择安装位置。已有 1.x 便携版时，先从托盘退出，再选择原目录。
@@ -43,12 +43,12 @@
 
 ## 发布新版
 
-维护者修改 `src/App.cs` 的 `AssemblyVersion`，使用递增的四段版本号。末段为 0 时，发布标签和安装包名称省略末段。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
+维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.1.1`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
 
 ```powershell
-$fileVersion = [version](Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
-$v = if ($fileVersion.Revision -gt 0) { $fileVersion.ToString(4) } else { $fileVersion.ToString(3) }
+$v = (Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
+if ($v -notmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') { throw '请使用三段版本号' }
 gh release create "v$v" ".\DeskGrid-Setup-$v-x64.exe" --repo yesir01/DeskGrid --target (git rev-parse HEAD) --title "桌格 DeskGrid $v" --notes-file .\checks\release-notes.md --latest
 ```
 
-运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.1.0` 或 `v2.1.0.1`。请保留安装包的原始文件名。
+运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.1.1`。请保留安装包的原始文件名。

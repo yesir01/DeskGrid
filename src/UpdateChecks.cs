@@ -68,16 +68,18 @@ static partial class Verification {
         var installed=new Version("2.9.0");
         Check(Updates.Parse(json,installed,out v).name==name&&v=="2.10.0","GitHub numeric release comparison");
         Check(Updates.Parse(json,new Version("2.10.0"),out v)==null&&Updates.Parse(json,new Version("3.0.0"),out v)==null,"skip current version and downgrade");
-        Check(Updates.FormatVersion(new Version("2.1.0.1"))=="2.1.0.1"&&Updates.FormatVersion(new Version("2.1.0.0"))=="2.1.0","keep nonzero Windows revision in release names");
-        string hotfix=json.Replace("2.10.0","2.1.0.1");
-        var upgrade=Updates.Parse(hotfix,new Version("2.1.0"),out v);
-        Check(upgrade!=null&&upgrade.name=="DeskGrid-Setup-2.1.0.1-x64.exe"&&v=="2.1.0.1","accept four-part hotfix with exact installer name");
-        Check(Updates.Parse(hotfix,new Version("2.1.0.1"),out v)==null&&Updates.Parse(hotfix,new Version("2.1.0.2"),out v)==null,"skip same or older hotfix");
-        Check(Updates.Parse(json.Replace("2.10.0","2.1.0.0"),new Version("2.1.0"),out v)==null&&
-            Updates.Parse(json.Replace("2.10.0","2.1.0"),new Version("2.1.0.1"),out v)==null,"zero revision equals a three-part release and cannot downgrade");
-        Check(Updates.Parse(json.Replace("2.10.0","2.1.1"),new Version("2.1.0.1"),out v)!=null,"upgrade from hotfix to next three-part release");
+        var assemblyVersion=typeof(Program).Assembly.GetName().Version;
+        Check(assemblyVersion.Revision==0&&assemblyVersion.ToString(3)==Updates.VersionText,"application uses a three-part release version");
+        var file=System.Diagnostics.FileVersionInfo.GetVersionInfo(Win.Exe);
+        Check(file.FileVersion==Updates.VersionText&&file.ProductVersion==Updates.VersionText,"file and product version match the settings page");
+        string patch=json.Replace("2.10.0","2.1.1");
+        var upgrade=Updates.Parse(patch,new Version("2.1.0"),out v);
+        Check(upgrade!=null&&upgrade.name=="DeskGrid-Setup-2.1.1-x64.exe"&&v=="2.1.1","previous stable version can upgrade with a three-part tag");
+        Check(Updates.Parse(patch,new Version(2,1,0,1),out v)!=null,"legacy build can upgrade to the next patch");
+        Check(Updates.Parse(patch,new Version(2,1,1,0),out v)==null&&Updates.Parse(patch,new Version("2.1.1"),out v)==null,"no repeat upgrade for the current patch");
         foreach(string bad in new[]{json.Replace("sha256:","md5:"),json.Replace("github.com","example.com"),
-            json.Replace("2.10.0","2.10"),json.Replace("2.10.0","2.10.0.1.1"),json.Replace("v2.10.0","v2.10.0.1"),
+            json.Replace("2.10.0","2.10"),json.Replace("2.10.0","2.10.0.1.1"),json.Replace("2.10.0","2.10.0.1"),
+            json.Replace("2.10.0","2.10.0.0"),json.Replace("2.10.0","2.010.0"),json.Replace("2.10.0-x64","2.10.1-x64"),
             json.Replace("v2.10.0","v2.10.0-beta"),json.Replace("\"prerelease\":false","\"prerelease\":true"),
             json.Replace("\"draft\":false","\"draft\":true"),json.Replace("\"size\":3","\"size\":90000000")}){
             bool rejected=false;

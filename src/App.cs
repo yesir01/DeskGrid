@@ -15,9 +15,12 @@ using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("桌格 DeskGrid")]
 [assembly:AssemblyDescription("Windows 桌面分区与文件夹入口")]
-[assembly:AssemblyVersion("2.1.0.1")]
+[assembly:AssemblyVersion(DeskGrid.Program.ReleaseVersion)]
+[assembly:AssemblyFileVersion(DeskGrid.Program.ReleaseVersion)]
+[assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
+    internal const string ReleaseVersion="2.1.1";
     internal static bool Test,Login;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){

@@ -11,8 +11,11 @@ if(!$Compiler){
     $Compiler=$candidates|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
 }
 if(!$Compiler){$Compiler=(Get-Command makensis.exe -ErrorAction Stop).Source}
-$fileVersion=[version](Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
-$v=if($fileVersion.Revision -gt 0){$fileVersion.ToString(4)}else{$fileVersion.ToString(3)}
-& $Compiler /V2 "/DVERSION=$v" "/DFILEVERSION=$fileVersion" .\installer\DeskGrid.nsi
+$v=(Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
+if ($v -notmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z' -or
+    $v -ne [Reflection.AssemblyName]::GetAssemblyName((Join-Path $PSScriptRoot 'DeskGrid.exe')).Version.ToString(3)) {
+    throw "DeskGrid requires a three-part release version (major.minor.patch)."
+}
+& $Compiler /V2 "/DVERSION=$v" "/DFILEVERSION=$v.0" .\installer\DeskGrid.nsi
 if($LASTEXITCODE){throw "NSIS failed: $LASTEXITCODE"}
 Get-FileHash -LiteralPath ".\DeskGrid-Setup-$v-x64.exe"
