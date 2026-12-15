@@ -4,11 +4,11 @@
 
 [下载安装包](https://github.com/yesir01/DeskGrid/releases/latest) · [使用说明](使用说明.txt) · [反馈问题](https://github.com/yesir01/DeskGrid/issues)
 
-[![播放桌格 DeskGrid 产品白皮书，1 分 34 秒](docs/poster.jpg)](https://yesir01.github.io/DeskGrid/)
+[![播放桌格 DeskGrid 桌面整理演示，1 分 20 秒](docs/poster.jpg)](https://yesir01.github.io/DeskGrid/)
 
 ▶ [在线观看中文演示](https://yesir01.github.io/DeskGrid/) · [下载 MP4](https://yesir01.github.io/DeskGrid/DeskGrid-2.1.0-zh-CN.mp4) · [中文字幕](docs/DeskGrid.zh-CN.srt)
 
-视频使用模拟文件和路径，配有 AI 旁白。点击播放页上的章节可直接查看自动整理、磁吸、隐私模式和安装步骤。
+视频使用模拟文件和路径，配有 AI 旁白。点击播放页上的章节可直接查看悬停展开、项目标签、自动归类和会议隐私模式。
 
 ## 安装与更新
 
