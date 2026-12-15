@@ -32,6 +32,10 @@ static partial class Verification {
         Check(Win.DirectDesktop&&h.DirectEnabled,"direct desktop enabled for healthy startup");
         var raw=LoginFrame.Render(h.Desk);
         Check(raw!=null&&raw.Length>1024,"render only visible group surfaces for login");
+        long expected=64;
+        foreach(var view in h.Desk.Layer.Children.OfType<GroupView>())
+            expected+=16+4L*(int)Math.Round(view.ActualWidth*Win.Scale)*(int)Math.Round(view.ActualHeight*Win.Scale);
+        Check(raw.LongLength==expected,"login preview uses one exact-size frame with no spare pixel buffers");
         var encoded=LoginFrame.Encode(raw);
         Check(!encoded.Take(32).SequenceEqual(raw.Take(32))&&LoginFrame.Read(encoded,false)==h.S.Visible.Count(),
             "current-user protected login frame decodes all groups");

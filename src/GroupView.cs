@@ -100,8 +100,12 @@ partial class GroupView:Border {
         MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){Focus();ClearSelection();e.Handled=true;}};
         KeyDown+=Keys;
         AllowDrop=true;DragOver+=Over;Drop+=Dropped;
-        MouseEnter+=delegate{CancelHoverClose();if(Hover&&!board.DraggingGroups)Roll(true);};
-        MouseLeave+=delegate{ScheduleHoverClose();};
+        MouseEnter+=delegate{manualClose=false;RequestHover();};
+        // A capture or a view rebuild can swallow the first MouseEnter.
+        PreviewMouseMove+=delegate(object sender,MouseEventArgs e){
+            if(Hover&&!expanded&&e.LeftButton==MouseButtonState.Released&&e.RightButton==MouseButtonState.Released)RequestHover();
+        };
+        MouseLeave+=delegate{manualClose=false;ScheduleHoverClose();};
         LostMouseCapture+=delegate{ResumeHoverClose();};
         Unloaded+=delegate{if(board.Sizing==this)CancelResize();CancelHoverClose();StopRoll();ReleasePane();if(delay!=null)delay.Stop();version++;};
         Refresh();
@@ -122,6 +126,7 @@ partial class GroupView:Border {
     }
     void Expand(bool on){
         StopRoll();
+        if(!on)ReleasePane();
         expanded=on;Height=Folded?Box.HeaderHeight:b.H;
         opensAbove=false;
         if(on&&Hover)FitContents();
@@ -133,6 +138,7 @@ partial class GroupView:Border {
         var actions=UI.Row(count.Margin(5,0,4),UI.Icon("\uE721","搜索  Ctrl+F",()=>Search(search.Visibility!=Visibility.Visible),color,26),
             UI.Icon(b.Fold||Hover?"\uE70D":"\uE70E","展开或收起",Fold,color,26),
             UI.Icon("\uE712","分组菜单",Menu,color,27)).Margin(0,0,6);
+        actions.Cursor=Cursors.Arrow;
         var tabs=UI.Row();
         foreach(Shelf t in b.Tabs){
             bool active=tab==t;
@@ -140,8 +146,7 @@ partial class GroupView:Border {
             titleLabels.Add(title);
             var mark=new Border{Width=4,Height=13,CornerRadius=new CornerRadius(2),Background=UI.Paint(t.Color!=""?t.Color:(b.Light?"#5059C9":"#BBD4FF"))}.Margin(0,0,7);
             var label=new Border{Child=UI.Row(mark,title),Background=active&&b.Tabs.Count>1?UI.Paint("#FFFFFF",.16):Brushes.Transparent,CornerRadius=new CornerRadius(6),
-                Padding=new Thickness(9,5,9,5),Tag=t,ToolTip=t.Name,Cursor=active?Cursors.SizeAll:Cursors.Hand,VerticalAlignment=VerticalAlignment.Center};
-            if(!active)label.MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){e.Handled=true;Select(t);};
+                Padding=new Thickness(9,5,9,5),Tag=t,ToolTip=t.Name,Cursor=active?(CanMove?Cursors.SizeAll:Cursors.Arrow):Cursors.Hand,VerticalAlignment=VerticalAlignment.Center};
             label.DragEnter+=delegate(object sender,DragEventArgs e){if(!active&&e.Data.GetDataPresent(DataFormats.FileDrop))Select(t);};
             if(active)label.Loaded+=delegate{label.BringIntoView();};
             tabs.Children.Add(label);
@@ -149,40 +154,69 @@ partial class GroupView:Border {
         var strip=new ScrollViewer{Content=tabs,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Hidden,HorizontalAlignment=HorizontalAlignment.Stretch};
         strip.PreviewMouseWheel+=delegate(object sender,MouseWheelEventArgs e){if(b.Tabs.Count>1){Select(b.Tabs[(b.Selected+b.Tabs.Count+(e.Delta<0?1:-1))%b.Tabs.Count]);e.Handled=true;}};
         header.Child=UI.Dock(null,strip,actions).Margin(4);
-        Point start=new Point();bool drag=false;
+        WireMove(header);
+        return header;
+    }
+    bool CanMove{get{return !b.Locked&&!app.S.Lock;}}
+    void WireMove(Border header){
+        header.Cursor=CanMove?Cursors.SizeAll:Cursors.Arrow;
+        Point start=new Point();
+        bool pending=false,drag=false;
+        Action click=null;
         header.PreviewMouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
-            if(e.Handled)return;
-            DependencyObject obj=e.OriginalSource as DependencyObject;
-            while(obj!=null&&obj!=header){
+            if(e.Handled||board.Moving)return;
+            Shelf target=null;
+            for(DependencyObject obj=e.OriginalSource as DependencyObject;obj!=null&&obj!=header;
+                obj=obj is Visual?VisualTreeHelper.GetParent(obj):LogicalTreeHelper.GetParent(obj)){
                 if(obj is Button)return;
                 var br=obj as Border;
-                if(br!=null&&br.Tag is Shelf&&br.Tag!=tab){e.Handled=true;Select((Shelf)br.Tag);return;}
-                obj=obj is Visual?VisualTreeHelper.GetParent(obj):LogicalTreeHelper.GetParent(obj);
+                if(br!=null&&br.Tag is Shelf)target=(Shelf)br.Tag;
             }
             e.Handled=true;Focus();
-            if((Keyboard.Modifiers&ModifierKeys.Control)!=0){board.Mark(b);return;}
-            if(e.ClickCount==2){Fold();return;}
-            if(b.Locked||app.S.Lock)return;
-            start=e.GetPosition(board.Layer);header.CaptureMouse();drag=false;
+            // Rebuilding the view on mouse-down would discard this gesture.
+            // Commit a tab switch, multi-selection or fold only on a real click.
+            click=null;
+            if(target!=null&&target!=tab)click=()=>Select(target);
+            else if((Keyboard.Modifiers&ModifierKeys.Control)!=0)click=()=>board.Mark(b);
+            else if(e.ClickCount==2)click=Fold;
+            if(!CanMove&&click==null)return;
+            start=e.GetPosition(board.Layer);
+            drag=false;
+            pending=CaptureMouse();
+            if(!pending)click=null;
         };
-        header.MouseMove+=delegate(object sender,MouseEventArgs e){
-            if(!header.IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed)return;
-            Vector delta=e.GetPosition(board.Layer)-start;if(!drag&&delta.Length<4)return;
-            if(!drag)board.BeginMove(b);
-            drag=true;board.MovingBy(delta);
+        Action<Vector> track=delta=>{
+            if(!drag){
+                if(!CanMove||delta.Length<Board.MoveThreshold)return;
+                click=null;
+                board.BeginMove(b);
+                drag=board.DraggingGroups;
+            }
+            if(drag)board.MovingBy(delta);
         };
-        header.MouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){
-            if(!header.IsMouseCaptured)return;
+        PreviewMouseMove+=delegate(object sender,MouseEventArgs e){
+            if(!pending||!IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed)return;
             e.Handled=true;
+            track(e.GetPosition(board.Layer)-start);
+        };
+        PreviewMouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){
+            if(!pending||!IsMouseCaptured)return;
+            e.Handled=true;
+            var delta=e.GetPosition(board.Layer)-start;
+            track(delta);
             bool commit=drag;
-            if(commit)board.MovingBy(e.GetPosition(board.Layer)-start);
-            drag=false;header.ReleaseMouseCapture();
+            var invoke=click;
+            pending=drag=false;click=null;
+            ReleaseMouseCapture();
             if(commit)board.FinishMove(b);
+            else if(invoke!=null&&delta.Length<Board.MoveThreshold)invoke();
         };
-        header.LostMouseCapture+=delegate(object sender,MouseEventArgs e){
-            if(drag&&e.OriginalSource==header){drag=false;board.AbortMove();}
+        LostMouseCapture+=delegate(object sender,MouseEventArgs e){
+            if(!pending||e.OriginalSource!=this)return;
+            bool abort=drag;
+            pending=drag=false;click=null;
+            if(abort)board.AbortMove();
         };
-        return header;
     }
     void Keys(object sender,KeyEventArgs e){
         if(search.IsKeyboardFocused)return;
@@ -199,7 +233,13 @@ partial class GroupView:Border {
         else if(e.Key==Key.Escape)ClearSelection();
         else return;e.Handled=true;
     }
-    void Fold(){if(Hover){b.Hover=false;Expand(!expanded);if(app.S.AllHover)return;}b.Fold=!b.Fold;app.Changed();}
+    void Fold(){
+        if(Hover){
+            // The chevron and double-click toggle only this visit. Keep the saved mode.
+            CancelHoverClose();manualClose=expanded;Roll(!expanded);return;
+        }
+        b.Fold=!b.Fold;app.Changed();
+    }
     void Select(Shelf t){b.Selected=b.Tabs.IndexOf(t);app.Changed();}
     void Search(bool show){
         if(show){search.Visibility=Visibility.Visible;search.Focus();search.SelectAll();}
@@ -226,12 +266,34 @@ partial class GroupView:Border {
         var path=UI.Text(Folder,11,dim);path.ToolTip=Folder+"\n按住 Ctrl 拖入文件可复制到此处";path.TextTrimming=TextTrimming.CharacterEllipsis;
         return UI.Dock(UI.Row(back,next,up,UI.Icon("\uE80F","返回起始文件夹",()=>Navigate(tab.Folder),dim,25)),path.Margin(6),UI.Icon("\uE8B7","用资源管理器打开",()=>Win.Open(Folder),dim,27)).Margin(6,3,7,1);
     }
+    bool rendered,reading;
+    string renderedQuery,renderedError;
+    static bool SameItems(List<Entry> before,List<Entry> after){
+        if(before.Count!=after.Count)return false;
+        for(int i=0;i<before.Count;i++){
+            var a=before[i];var z=after[i];
+            if(a.Path!=z.Path||a.Dir!=z.Dir||a.Modified!=z.Modified||a.Created!=z.Created||
+                a.Bytes!=z.Bytes||a.Auto!=z.Auto||a.Title!=z.Title)return false;
+        }
+        return true;
+    }
+    void ApplyItems(List<Entry> next){
+        // File watchers and the periodic safety scan can report identical lists.
+        // Keep the current controls, selection, scroll offset and icon callbacks.
+        if(rendered&&reading==app.ReadingInitial&&renderedError==error&&renderedQuery==Query.Trim()&&SameItems(items,next)){
+            UpdateCount();return;
+        }
+        items=next;Filter();
+    }
+    void UpdateCount(){
+        count.Text=shown.Count.ToString()+(app.S.DeepSearch&&Portal&&shown.Count>=1000?"+":"");
+    }
     public void Refresh(){
-        UpdateMaterial();
+        if(rendered)UpdateMaterial();
         if(board.Covered(b)||count==null)return;
         if(!Portal){
-            List<Entry> data;items=app.Bins.TryGetValue(tab.Id,out data)?data:new List<Entry>();
-            Filter();return;
+            List<Entry> data;ApplyItems(app.Bins.TryGetValue(tab.Id,out data)?data:new List<Entry>());
+            return;
         }
         var dir=Folder;int token=++version;count.Text="…";
         string query=Query.Trim();bool deep=app.S.DeepSearch&&query!="";
@@ -239,7 +301,7 @@ partial class GroupView:Border {
             string msg=t.IsFaulted?t.Exception.GetBaseException().Message:"";
             UI.Later(delegate{
                 if(token!=version||app.Closing)return;
-                error=msg;items=error==""?t.Result:new List<Entry>();Filter();
+                error=msg;ApplyItems(error==""?t.Result:new List<Entry>());
             });
         });
     }
@@ -247,7 +309,8 @@ partial class GroupView:Border {
         if(wrap==null)return;
         string q=Query.Trim();
         shown=State.Order(items.Where(e=>(string.IsNullOrWhiteSpace(tab.Filter)||Rule.MatchText(e.Name,tab.Filter))&&(q==""||Rule.MatchText(e.Name,q))),tab.Sort).ToList();
-        ClearSelection();count.Text=shown.Count.ToString()+(app.S.DeepSearch&&Portal&&shown.Count>=1000?"+":"");wrap.Children.Clear();tiles.Clear();drawn=0;
+        rendered=true;renderedQuery=q;renderedError=error;reading=app.ReadingInitial;
+        ClearSelection();UpdateCount();wrap.Children.Clear();tiles.Clear();drawn=0;
         if(shown.Count==0){
             string empty=!Portal&&app.ReadingInitial?"正在读取桌面…":error!=""?"无法读取目录  ·  "+error:q!=""||tab.Filter!=""?"没有匹配的项目":Portal?"此文件夹为空":"拖入文件或快捷方式";
             var t=UI.Text(empty,12,dim);t.Width=b.W-26;t.TextAlignment=TextAlignment.Center;t.ToolTip=empty;

@@ -136,7 +136,9 @@ partial class Board:Window {
             long xy=lp.ToInt64();
             if(!Area.ContainsPixel((short)(xy&65535),(short)((xy>>16)&65535))){handled=true;return new IntPtr(-1);}
         }
-        if(msg==0x1a||msg==0x7e||msg==0x02e0){
+        // WM_SETTINGCHANGE also covers unrelated preferences. Never tear down a
+        // live drag or hover for e.g. a keyboard or sound setting notification.
+        if(msg==0x7e||msg==0x02e0||msg==0x1a&&(wp.ToInt64()==0x2f||wp.ToInt64()==0x14||wp.ToInt64()==0x43)){
             if(!geometryPending){
                 geometryPending=true;
                 UI.Later(delegate{geometryPending=false;if(!App.Closing&&App.Running){Material.Reset();Position();Render();}});
@@ -164,11 +166,17 @@ partial class Board:Window {
     public Point Absolute(Point local){return new Point(local.X+Bounds.X,local.Y+Bounds.Y);}
     public void Place(FrameworkElement v,Box b){Canvas.SetLeft(v,b.X-Bounds.X);Canvas.SetTop(v,b.Y-Bounds.Y);}
     public void Lower(){MaintainDesktop(true);}
+    bool PointerStale(){
+        return (IsMouseCaptureWithin||Moving||down.HasValue)&&Mouse.LeftButton==MouseButtonState.Released&&
+            Mouse.RightButton==MouseButtonState.Released&&Mouse.MiddleButton==MouseButtonState.Released;
+    }
     public void Maintain(){
         if(Handle==IntPtr.Zero)return;
-        if((IsMouseCaptureWithin||Moving||down.HasValue)&&Mouse.LeftButton==MouseButtonState.Released&&Mouse.RightButton==MouseButtonState.Released&&Mouse.MiddleButton==MouseButtonState.Released)
-            CancelPointer();
+        // A normal-priority maintenance tick can precede a queued mouse-up.
+        // Give the input handler a chance to commit before recovering a stale capture.
+        if(PointerStale())UI.Later(delegate{if(PointerStale())CancelPointer();});
         if(Moving)return;
+        foreach(var view in Layer.Children.OfType<GroupView>())view.RecoverHover();
         if(DateTime.UtcNow>=nextCheck){
             nextCheck=DateTime.UtcNow.AddSeconds(2);
             var updated=DesktopArea.Read();

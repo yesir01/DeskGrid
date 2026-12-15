@@ -9,7 +9,9 @@ using System.Windows.Shapes;
 
 namespace DeskGrid {
 partial class Board {
+    internal const double MoveThreshold=4;
     readonly Magnet magnet=new Magnet();
+    bool leavingContact;
     readonly List<Rect> anchors=new List<Rect>();
     readonly Dictionary<Box,GroupView> dragged=new Dictionary<Box,GroupView>();
     readonly Dictionary<Box,Point> beforeMove=new Dictionary<Box,Point>();
@@ -52,7 +54,7 @@ partial class Board {
             dragged[b]=view;
         }
         if(origins.Count==0)return;
-        Moving=true;lastDelta=new Vector();
+        Moving=true;lastDelta=new Vector();leavingContact=origins.Count==1;
         foreach(var view in views){
             view.HoldForDrag();
             if(!origins.ContainsKey(view.Group))anchors.Add(view.OnScreen);
@@ -71,6 +73,19 @@ partial class Board {
             }
             LastSnap=magnet.Resolve(raw,anchors,work,range,S.TouchEdges?0:S.Gap,S.Gap,
                 !bypass&&S.Snap&&origins.Count==1);
+            // A title already docked on both axes must move when pulled.
+            // Resume ordinary attraction once the pointer exits the starting area.
+            var origin=origins[b];
+            if(Math.Abs(delta.X)>range.X||Math.Abs(delta.Y)>range.Y)leavingContact=false;
+            if(leavingContact&&LastSnap.Position==origin&&delta.Length>=MoveThreshold){
+                if(Math.Abs(delta.X)>=MoveThreshold){
+                    LastSnap.Position.X=raw.X;LastSnap.Horizontal=Edge.None;
+                }
+                if(Math.Abs(delta.Y)>=MoveThreshold){
+                    LastSnap.Position.Y=raw.Y;LastSnap.Vertical=Edge.None;
+                }
+                magnet.Clear();
+            }
             var next=LastSnap.Position;
             Panel.SetZIndex(view,70);
             if(next.X!=b.X||next.Y!=b.Y){
@@ -83,7 +98,7 @@ partial class Board {
     void ClearDrag(){
         Layer.Children.Remove(verticalGuide);Layer.Children.Remove(horizontalGuide);
         anchors.Clear();origins.Clear();dragged.Clear();beforeMove.Clear();
-        magnet.Clear();LastSnap=new SnapResult();calibrated=Rect.Empty;Moving=false;
+        magnet.Clear();LastSnap=new SnapResult();calibrated=Rect.Empty;leavingContact=false;Moving=false;
     }
     internal void AbortMove(){
         if(!DraggingGroups)return;

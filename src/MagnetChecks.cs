@@ -69,6 +69,18 @@ static partial class Verification {
         string path=Path.Combine(Root,"magnet.json");Store.Save(h.S,path);
         var saved=Store.Read(path);
         Check(saved.Groups.Last().Y==first.Y+40&&saved.SnapMillimeters==10&&saved.TouchEdges,"contact and defaults persist after restart");
+        var contact=new Point(lower.X,lower.Y);
+        d.BeginMove(lower);
+        d.MovingBy(new Vector(-9,0),false);
+        Check(lower.X==contact.X-9&&lower.Y==contact.Y,"short sideways drag moves a docked header without losing vertical contact");
+        d.MovingBy(new Vector(0,10),false);
+        Check(lower.Y==contact.Y+10&&lower.X==contact.X,"pulling away from a flush neighbor breaks the initial magnetic hold");
+        d.MovingBy(new Vector(-90,0),false);d.MovingBy(new Vector(-6,0),false);
+        Check(lower.X==contact.X&&lower.Y==contact.Y,"returning from outside the magnetic range can snap back");
+        d.AbortMove();
+        d.BeginMove(locked);Check(!d.DraggingGroups,"locked neighbor cannot start a drag");
+        sample.Lock=true;d.BeginMove(lower);sample.Lock=false;
+        Check(!d.DraggingGroups,"global layout lock blocks a drag");
         d.BeginMove(lower);d.MovingBy(new Vector(0,90),false);d.AbortMove();
         Check(!d.DraggingGroups&&lower.Y==first.Y+40&&!d.Layer.Children.OfType<Line>().Any(),"cancel restores prior placement");
         sample.Snap=false;d.BeginMove(lower);d.MovingBy(new Vector(3,9),false);

@@ -8,7 +8,17 @@ using System.Windows.Threading;
 
 namespace DeskGrid {
 partial class GroupView {
-    bool deferredClose;
+    bool deferredClose,manualClose;
+    void RequestHover(){
+        if(!Hover||manualClose||blocked||board.DraggingGroups||board.Sizing!=null||head==null)return;
+        CancelHoverClose();
+        if(!expanded)Roll(true);
+    }
+    internal void RecoverHover(){
+        if(!Hover||head==null||blocked||board.Moving||IsMouseCaptureWithin)return;
+        if(IsMouseOver&&!expanded)RequestHover();
+        else if(!IsMouseOver&&expanded&&(leave==null||!leave.IsEnabled))ScheduleHoverClose();
+    }
     int CloseMs{get{return b.HoverCloseMs??app.S.HoverCloseMs;}}
     void CancelHoverClose(){
         deferredClose=false;

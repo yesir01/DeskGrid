@@ -84,16 +84,26 @@ static class LoginFrame {
         if(!Eligible(b))return null;
         var views=b.Layer.Children.OfType<GroupView>().OrderBy(v=>System.Windows.Controls.Panel.GetZIndex(v)).ToList();
         if(views.Count!=b.S.Visible.Count())return null;
-        using(var stream=new MemoryStream())using(var writer=new BinaryWriter(stream)){
-            writer.Write(Format);writer.Write(Fingerprint());
-            foreach(int n in Screen())writer.Write(n);
+        // A high-DPI layout can be several megabytes. Size it once, then copy
+        // each pane straight into the final frame. Do not grow/clone the stream.
+        var fingerprint=Fingerprint();var screen=Screen();double scale=Win.Scale;
+        int length=8+fingerprint.Length+screen.Length*sizeof(int);
+        var tiles=new List<Int32Rect>(views.Count);
+        foreach(var v in views){
+            Rect box=v.OnScreen;
+            int x=(int)Math.Round(box.X*scale),y=(int)Math.Round(box.Y*scale);
+            int w=(int)Math.Round(v.ActualWidth*scale),h=(int)Math.Round(v.ActualHeight*scale);
+            if(w<=0||h<=0||w>16384||h>16384||length+16+4L*w*h>MaxBytes)return null;
+            length+=16+4*w*h;
+            tiles.Add(new Int32Rect(x,y,w,h));
+        }
+        var frame=new byte[length];
+        using(var stream=new MemoryStream(frame))using(var writer=new BinaryWriter(stream)){
+            writer.Write(Format);writer.Write(fingerprint);
+            foreach(int n in screen)writer.Write(n);
             writer.Write(views.Count);
-            double scale=Win.Scale;
-            foreach(var v in views){
-                Rect box=v.OnScreen;
-                int x=(int)Math.Round(box.X*scale),y=(int)Math.Round(box.Y*scale);
-                int w=(int)Math.Round(v.ActualWidth*scale),h=(int)Math.Round(v.ActualHeight*scale);
-                if(w<=0||h<=0||w>16384||h>16384||stream.Length+16+4L*w*h>MaxBytes)return null;
+            for(int i=0;i<views.Count;i++){
+                var v=views[i];var tile=tiles[i];int w=tile.Width,h=tile.Height;
                 var drawing=new DrawingVisual();
                 using(var dc=drawing.RenderOpen()){
                     var area=new Rect(0,0,v.ActualWidth,v.ActualHeight);
@@ -102,11 +112,11 @@ static class LoginFrame {
                 }
                 var image=new RenderTargetBitmap(w,h,96*scale,96*scale,PixelFormats.Pbgra32);
                 image.Render(drawing);
-                var pixels=new byte[w*h*4];
-                image.CopyPixels(pixels,w*4,0);
-                writer.Write(x);writer.Write(y);writer.Write(w);writer.Write(h);writer.Write(pixels);
+                writer.Write(tile.X);writer.Write(tile.Y);writer.Write(w);writer.Write(h);
+                image.CopyPixels(frame,w*4,(int)stream.Position);
+                stream.Position+=4*w*h;
             }
-            return stream.ToArray();
+            return frame;
         }
     }
     internal static byte[] Encode(byte[] raw){

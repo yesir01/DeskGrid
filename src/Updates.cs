@@ -15,7 +15,10 @@ static class Updates {
     internal const string Project="yesir01/DeskGrid";
     internal const string Api="https://api.github.com/repos/"+Project+"/releases/latest";
     internal const string Web="https://github.com/"+Project+"/releases";
-    internal static string VersionText{get{return typeof(Updates).Assembly.GetName().Version.ToString(3);}}
+    internal static string FormatVersion(Version v){return v.ToString(v.Revision>0?4:3);}
+    internal static string VersionText{get{return FormatVersion(typeof(Updates).Assembly.GetName().Version);}}
+    // Three-part release tags and their Windows .0 counterparts are equivalent.
+    static Version Comparable(Version v){return v.Revision<0?new Version(v.Major,v.Minor,v.Build,0):v;}
     internal class Asset {
         internal string Version;
         public string name{get;set;}
@@ -31,10 +34,10 @@ static class Updates {
     }
     internal static Asset Parse(string json,Version installed,out string version){
         var r=new JavaScriptSerializer{MaxJsonLength=1048576}.Deserialize<Release>(json);
-        if(r==null||r.draft||r.prerelease||!Regex.IsMatch(r.tag_name??"",@"\Av[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z"))
+        if(r==null||r.draft||r.prerelease||!Regex.IsMatch(r.tag_name??"",@"\Av[0-9]{1,5}(?:\.[0-9]{1,5}){2,3}\z"))
             throw new InvalidDataException("未找到可用的正式版本。");
         version=r.tag_name.Substring(1);
-        if(new Version(version)<=installed)return null;
+        if(Comparable(new Version(version))<=Comparable(installed))return null;
         string name="DeskGrid-Setup-"+version+"-x64.exe";
         var asset=(r.assets??new Asset[0]).SingleOrDefault(a=>a!=null&&a.name==name);
         if(asset==null||asset.size<1||asset.size>64*1024*1024||

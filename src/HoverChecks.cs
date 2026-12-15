@@ -44,6 +44,17 @@ static partial class Verification {
         Drain(260);
         Check(!v.InTransition&&v.Height==Box.HeaderHeight,"closing completes on the original title bar");
         Check(v.Clip==null&&v.Height==Box.HeaderHeight,"completed animation leaves no clip or hidden hit area");
+        Check(v.CacheMode==null,"completed close releases the animated pane bitmap");
+        enter();Drain(370);
+        var chevron=Descend<Button>(v).First(k=>Convert.ToString(k.ToolTip)=="展开或收起");
+        Click(chevron);Drain(380);
+        Check(!v.HoverOpen&&first.Hover&&!first.Fold&&v==find(),"manual fold does not turn off per-group hover");
+        exit();enter();Drain(380);
+        Check(v.HoverOpen&&v.Height>Box.HeaderHeight,"pointer can reopen a manually folded hover group");
+        exit();Drain(380);
+        var tile=Descend<Border>(v).FirstOrDefault(x=>x.Tag is Entry);
+        h.Bind();v.Refresh();
+        Check(tile!=null&&Descend<Border>(v).Any(x=>x==tile),"unchanged scan preserves existing icon controls");
         sample.HoverCloseMs=220;
         enter();exit();Drain(55);
         Check(v.HoverOpen,"custom hover delay keeps group visible before deadline");
