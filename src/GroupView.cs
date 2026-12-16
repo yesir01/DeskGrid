@@ -85,7 +85,7 @@ partial class GroupView:Border {
     // A directory rescan can return identical items. Invalidate icon requests
     // only when the actual tiles change, or when this view leaves the board.
     internal void Retire(){
-        EndBand(false);version++;iconVersion++;
+        EndBand(false);StopRoll();ReleasePane();CancelHoverClose();version++;iconVersion++;
         if(delay!=null)delay.Stop();
     }
     Func<bool> IconCancellation(){

@@ -65,8 +65,8 @@ static partial class Frost {
             default:return Position.Fill;
         }
     }
-    static Dictionary<Rect,string> ReadMonitors(ref Position position,ref Color background){
-        var paths=new Dictionary<Rect,string>();
+    static List<Tuple<Rect,string>> ReadMonitors(ref Position position,ref Color background){
+        var paths=new List<Tuple<Rect,string>>();
         IDesktopWallpaper shell=null;
         try{
             shell=(IDesktopWallpaper)new DesktopWallpaper();
@@ -79,8 +79,9 @@ static partial class Frost {
                     string monitor,path;DesktopArea.Edges bounds;
                     shell.GetMonitorDevicePathAt(i,out monitor);
                     shell.GetMonitorRECT(monitor,out bounds);
+                    if(bounds.R<=bounds.L||bounds.B<=bounds.T)continue;
                     shell.GetWallpaper(monitor,out path);
-                    paths[DesktopArea.Logical(bounds.Rect)]=path;
+                    paths.Add(Tuple.Create(DesktopArea.Logical(bounds.Rect),path));
                 }catch(COMException){}catch(UnauthorizedAccessException){} // A monitor can disappear during enumeration.
             }
         }catch(COMException){}catch(InvalidCastException){}catch(UnauthorizedAccessException){}catch(NotSupportedException){}
@@ -95,8 +96,8 @@ static partial class Frost {
             file.Position=0;
             var pic=new BitmapImage();
             pic.BeginInit();
-            if(pixels.Width>=pixels.Height)pic.DecodePixelWidth=(int)Math.Min(720,pixels.Width);
-            else pic.DecodePixelHeight=(int)Math.Min(720,pixels.Height);
+            if(pixels.Width>=pixels.Height)pic.DecodePixelWidth=(int)Math.Min(480,pixels.Width);
+            else pic.DecodePixelHeight=(int)Math.Min(480,pixels.Height);
             pic.CacheOption=BitmapCacheOption.OnLoad;
             pic.CreateOptions=BitmapCreateOptions.IgnoreColorProfile;pic.StreamSource=file;pic.EndInit();
             pic.Freeze();
@@ -118,11 +119,18 @@ static partial class Frost {
         }
         return null;
     }
-    static void SetMonitors(IEnumerable<Rect> screens,Dictionary<Rect,string> paths,string transcoded,
+    static void SetMonitors(IEnumerable<Rect> screens,List<Tuple<Rect,string>> reported,string transcoded,
         string registered,Position position,Color background){
+        var orderedScreens=screens.OrderBy(s=>s.X).ThenBy(s=>s.Y).ToList();
+        var orderedReported=reported.OrderBy(p=>p.Item1.X).ThenBy(p=>p.Item1.Y).ToList();
+        var exact=new Dictionary<Rect,string>();
+        foreach(var item in orderedReported)exact[item.Item1]=item.Item2;
         var fresh=new Dictionary<Rect,Picture>();
-        foreach(var screen in screens){
-            string path;paths.TryGetValue(screen,out path);
+        for(int i=0;i<orderedScreens.Count;i++){
+            var screen=orderedScreens[i];
+            string path;
+            if(!exact.TryGetValue(screen,out path)&&orderedReported.Count==orderedScreens.Count)
+                path=orderedReported[i].Item2;
             var pic=Resolve(path,transcoded,registered,monitors.Values.Concat(fresh.Values));
             if(pic!=null)fresh[screen]=pic;
         }

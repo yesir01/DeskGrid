@@ -52,7 +52,7 @@ static class NewItems {
         if(Path.GetDirectoryName(source)==null||Recycle.ProtectedPath(source,app.Roots))
             throw new IOException("不能重命名桌面根目录、用户目录或程序所在目录。");
         var attr=File.GetAttributes(source);
-        if((attr&FileAttributes.System)!=0)throw new IOException("不能重命名系统项目。");
+        if((attr&FileAttributes.System)!=0&&(attr&FileAttributes.Directory)==0)throw new IOException("不能重命名系统项目。");
         if(((attr&FileAttributes.Directory)!=0)!=entry.Dir)throw new IOException("项目已更改，请刷新后重试。");
         return source;
     }
@@ -134,7 +134,6 @@ static class NewItems {
             app.S.Pin(tab,new[]{path},0);
             app.Save();
         }
-        LoginFrame.Queue();
         app.Scan();
     }
     internal static MenuItem Add(ContextMenu menu,Board board,Shelf tab,string current){

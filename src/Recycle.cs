@@ -61,8 +61,10 @@ static partial class Recycle {
     }
     [ComVisible(true),ClassInterface(ClassInterfaceType.None)]
     public sealed class Guard:IProgress {
+        readonly bool recycleOnly;
         internal bool Refused;
         internal readonly List<string> Created=new List<string>();
+        public Guard(bool recycleOnly=true){this.recycleOnly=recycleOnly;}
         void Record(int hr,IShellItem created){
             if(hr<0||created==null)return;
             try{
@@ -72,7 +74,7 @@ static partial class Recycle {
             }catch(COMException){}
         }
         public int PreDeleteItem(uint flags,IntPtr item){
-            if((flags&0x80)!=0)return 0; // TSF_DELETE_RECYCLE_IF_POSSIBLE
+            if(!recycleOnly||(flags&0x80)!=0)return 0; // TSF_DELETE_RECYCLE_IF_POSSIBLE
             Refused=true;return unchecked((int)0x80004004);
         }
         public void PostDeleteItem(uint f,IntPtr a,int hr,IntPtr b){}
@@ -95,6 +97,9 @@ static partial class Recycle {
     static extern void SHCreateItemFromParsingName(string path,IntPtr ctx,ref Guid iid,out IntPtr item);
     internal static bool ProtectedPath(string path,IEnumerable<string> roots){
         return roots.Concat(new[]{Store.Home,Win.Exe,Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}).Any(p=>!string.IsNullOrEmpty(p)&&
             (p.Equals(path,StringComparison.OrdinalIgnoreCase)||p.StartsWith(path+"\\",StringComparison.OrdinalIgnoreCase)));
     }
@@ -204,7 +209,7 @@ static partial class Recycle {
         }finally{
             var removed=paths.Where(Missing).ToArray();
             if(ForgetPins(app.S,removed))app.Save();
-            LoginFrame.Forget();LoginFrame.Queue();app.Scan();
+            app.Scan();
         }
     }
 }

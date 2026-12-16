@@ -218,20 +218,18 @@ static partial class Verification {
             Directory.CreateDirectory(Store.Home);
             var h=new Hub{Roots=new[]{data,pub}};h.Start();Drain(450);
             Check(!h.Running&&h.Settings!=null&&h.Settings.IsVisible&&!h.Desk.IsVisible&&h.Files.Count==61,"clean first launch shows settings before desktop host");
-            Check(Win.StartupMode()==LoginMode.Immediate&&!File.Exists(Win.StartupLink),"instant startup enabled by default in isolated profile");
+            Check(Win.StartupMode()==LoginMode.Immediate&&Win.RegistryRun(null)&&!File.Exists(Win.StartupLink),"dual-channel startup enabled by default in isolated profile");
             h.Settings.Go(3);Drain(70);
-            var login=Descend<CheckBox>(h.Settings).First(q=>object.Equals(q.Content,"登录 Windows 时自动启动桌格"));
-            Check(login.IsChecked==true,"startup checkbox initially enabled");
-            var direct=Descend<CheckBox>(h.Settings).First(q=>object.Equals(q.Content,"登录时直接显示整理后的桌面"));
-            Check(direct.IsChecked==true&&direct.IsEnabled,"direct desktop switch available with auto-start");
-            direct.IsChecked=false;direct.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-            Check(!Win.DirectDesktop,"direct desktop opt-out saved separately from layout");
-            direct.IsChecked=true;direct.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Check(!Descend<CheckBox>(h.Settings).Any(q=>object.Equals(q.Content,"登录时直接显示整理后的桌面")||object.Equals(q.Content,"登录 Windows 时自动启动桌格")),
+                "legacy split startup checkboxes are merged into a single toggle");
+            var login=Descend<CheckBox>(h.Settings).Single(q=>object.Equals(q.Content,"开机自启"));
+            Check(login.IsChecked==true&&Win.DirectDesktop,"unified auto-start checkbox initially enabled with direct desktop");
             login.IsChecked=false;login.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));Win.DefaultStartup();
-            Check(Win.StartupMode()==LoginMode.Off&&!File.Exists(Win.StartupLink),"startup stays off when disabled, including subsequent launches");
-            Check(!direct.IsEnabled&&Win.DirectDesktop,"disabled auto-start suspends direct desktop");
+            Check(Win.StartupMode()==LoginMode.Off&&!Win.RegistryRun(null)&&!File.Exists(Win.StartupLink)&&!Win.DirectDesktop,
+                "unified startup stays off across all channels and disables direct desktop when unchecked");
             login.IsChecked=true;login.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-            Check(Win.StartupMode()==LoginMode.Immediate,"startup can be re-enabled from settings");
+            Check(Win.StartupMode()==LoginMode.Immediate&&Win.RegistryRun(null)&&Win.DirectDesktop,
+                "unified startup can be re-enabled from settings");
             h.Settings.Go(0);Drain(50);
             h.S.Hotkeys=false;
             var activate=Descend<Button>(h.Settings).First(q=>Descend<TextBlock>(q).Any(x=>x.Text=="启用桌面分区"));
@@ -250,7 +248,7 @@ static partial class Verification {
             Check(resumed.Running&&resumed.Desk.IndependentSurface&&resumed.Settings==null&&resumed.S.Current==initial.Current,"relaunch restores desktop page without settings or extra clicks");
             var first=resumed.S.Groups[0];var old=initial.Groups[0];
             Check(first.X==old.X&&first.Y==old.Y&&first.H==old.H&&first.W==old.W&&first.Hover&&first.HoverCloseMs==185&&first.Glass==old.Glass,"saved position, dimensions, hover and glass restored after relaunch");
-            LoginFrameChecks(resumed);
+            Check(Win.DirectDesktop&&resumed.DirectEnabled,"direct desktop enabled for healthy unified auto-start");
             resumed.Cleanup();resumed.Desk.Close();
             DelayedReadChecks(data,pub);
         }finally{Store.Home=home;}

@@ -35,7 +35,7 @@ static partial class Frost {
     static BitmapSource Surface(Rect screen){
         BitmapSource found;
         if(surfaces.TryGetValue(screen,out found))return found;
-        double scale=Math.Min(.4,720/Math.Max(screen.Width,screen.Height));
+        double scale=Math.Min(.35,480/Math.Max(screen.Width,screen.Height));
         int w=Math.Max(1,(int)Math.Round(screen.Width*scale)),h=Math.Max(1,(int)Math.Round(screen.Height*scale));
         var picture=ForScreen(screen);
         var result=Surface(picture.Image,picture.Pixels,mode,desktop,w,h,scale/Win.Scale);
@@ -78,10 +78,19 @@ static partial class Frost {
             }
         }
     }
+    [ThreadStatic] static byte[] scratchA,scratchB;
+    const int MaxScratch=2*1024*1024;
     internal static BitmapSource Blur(BitmapSource input,int radius){
-        int w=input.PixelWidth,h=input.PixelHeight,stride=w*4;
-        var a=new byte[h*stride];var b=new byte[a.Length];
-        input.CopyPixels(a,stride,0);
+        int w=input.PixelWidth,h=input.PixelHeight,stride=w*4,len=h*stride;
+        byte[] a,b;
+        if(len<=MaxScratch){
+            if(scratchA==null||scratchA.Length<len)scratchA=new byte[Math.Max(len,262144)];
+            if(scratchB==null||scratchB.Length<len)scratchB=new byte[scratchA.Length];
+            a=scratchA;b=scratchB;
+        }else{
+            a=new byte[len];b=new byte[len];
+        }
+        input.CopyPixels(new Int32Rect(0,0,w,h),a,stride,0);
         for(int pass=0;pass<3;pass++){
             Pass(a,b,w,h,4,stride,radius);Pass(b,a,h,w,stride,4,radius);
         }
@@ -94,7 +103,7 @@ static partial class Frost {
         BitmapSource v;
         if(!cache.TryGetValue(key,out v)){
             v=Blur(input,radius);
-            if(cache.Count>=12)cache.Remove(cache.Keys.First());
+            if(cache.Count>=6)cache.Remove(cache.Keys.First());
             cache[key]=v;
         }
         return v;

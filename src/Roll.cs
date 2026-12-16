@@ -82,7 +82,11 @@ partial class GroupView {
         animation.Completed+=delegate{
             if(revealClip!=clip)return;
             StopRoll();
-            if(!open)Expand(false);else if(refitPending)RefreshFit();
+            if(!open)Expand(false);
+            else{
+                if(!Hover)ReleasePane();
+                if(refitPending)RefreshFit();
+            }
         };
         clip.BeginAnimation(RectangleGeometry.RectProperty,animation);
     }

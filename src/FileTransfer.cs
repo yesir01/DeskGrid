@@ -10,26 +10,27 @@ static partial class Recycle {
     const string Preferred="Preferred DropEffect";
     internal static DataObject FileData(string[] paths,bool move){
         var data=new DataObject(DataFormats.FileDrop,paths);
-        data.SetData(Preferred,new MemoryStream(BitConverter.GetBytes(move?2:1)),false);
+        data.SetData(Preferred,new MemoryStream(BitConverter.GetBytes(move?2:1)),true);
         return data;
     }
     internal static bool IsMove(IDataObject data){
         try{
-            object effect=data.GetData(Preferred,false);
+            object effect=data.GetData(Preferred,false)??data.GetData(Preferred,true);
             var bytes=effect as byte[];
             var stream=effect as Stream;
-            if(stream!=null&&stream.CanSeek&&stream.Length==4){
-                long position=stream.Position;
+            if(stream!=null&&(!stream.CanSeek||stream.Length>=4)){
+                long position=stream.CanSeek?stream.Position:0;
                 try{
-                    stream.Position=0;
-                    bytes=new byte[4];
-                    for(int i=0;i<bytes.Length;i++){
+                    if(stream.CanSeek)stream.Position=0;
+                    var buf=new byte[4];
+                    for(int i=0;i<buf.Length;i++){
                         int value=stream.ReadByte();if(value<0)return false;
-                        bytes[i]=(byte)value;
+                        buf[i]=(byte)value;
                     }
-                }finally{stream.Position=position;}
+                    bytes=buf;
+                }finally{if(stream.CanSeek)stream.Position=position;}
             }
-            return bytes!=null&&bytes.Length==4&&BitConverter.ToInt32(bytes,0)==2;
+            return bytes!=null&&bytes.Length>=4&&BitConverter.ToInt32(bytes,0)==2;
         }catch{return false;}
     }
 #if VERIFY
@@ -73,8 +74,8 @@ static partial class Recycle {
 #else
             var data=Clipboard.GetDataObject();
 #endif
-            if(data==null||!data.GetDataPresent(DataFormats.FileDrop,false))return null;
-            var paths=data.GetData(DataFormats.FileDrop,false) as string[];
+            if(data==null||(!data.GetDataPresent(DataFormats.FileDrop,true)&&!data.GetDataPresent(DataFormats.FileDrop,false)))return null;
+            var paths=(data.GetData(DataFormats.FileDrop,true)??data.GetData(DataFormats.FileDrop,false)) as string[];
             if(paths==null||paths.Length==0)return null;
             foreach(var path in paths){
                 if(!Absolute(path))return null;
@@ -96,11 +97,40 @@ static partial class Recycle {
         bool move;
         paste.InputGestureText="Ctrl+V";paste.IsEnabled=ReadClipboard(out move)!=null;
     }
+    static void ClearCutClipboard(){
+#if VERIFY
+        TestClipboard=null;
+#else
+        try{Clipboard.Clear();}catch{}
+#endif
+    }
+    static bool IsDesktopDirectChild(string path,IEnumerable<string> roots){
+        string parent=Path.GetDirectoryName(Path.GetFullPath(path).TrimEnd('\\'));
+        return !string.IsNullOrEmpty(parent)&&roots.Any(r=>!string.IsNullOrEmpty(r)&&
+            string.Equals(Path.GetFullPath(r).TrimEnd('\\'),parent.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase));
+    }
     internal static void Paste(Board board,Shelf tab,string folder){
         bool move;
         var paths=ReadClipboard(out move);
         if(paths==null)return;
-        RunTransfer(board,paths,folder??board.App.Roots.First(),move,folder==null?tab:null);
+        var app=board.App;
+        if(folder==null&&move&&tab!=null&&app.S.Manual.Contains(tab)){
+            var normalized=paths.Select(p=>Path.GetFullPath(p).TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var local=normalized.Where(p=>IsDesktopDirectChild(p,app.Roots)&&CanMoveSource(p,app.Roots)).ToArray();
+            var external=normalized.Except(local,StringComparer.OrdinalIgnoreCase).ToArray();
+            if(local.Length>0){
+                app.S.Pin(tab,local);
+                app.Changed();
+                if(external.Length==0){
+                    ClearCutClipboard();
+                    board.Banner("已移入「"+tab.Name+"」");
+                    return;
+                }
+            }
+            if(external.Length>0&&RunTransfer(board,external,app.Roots.First(),true,tab))ClearCutClipboard();
+            return;
+        }
+        if(RunTransfer(board,paths,folder??app.Roots.First(),move,folder==null?tab:null)&&move)ClearCutClipboard();
     }
     internal static DragDropEffects DropEffect(string folder,string[] paths,DragDropKeyStates keys,DragDropEffects allowed){
         if(paths==null||paths.Length==0)return DragDropEffects.None;
@@ -128,7 +158,8 @@ static partial class Recycle {
                 (move&&ProtectedPath(path,roots)))
                 throw new IOException("不能移动桌面根目录、用户目录或程序所在目录。");
             if(!File.Exists(path)&&!Directory.Exists(path))throw new IOException("项目已移动或不可用。\n"+path);
-            if(move&&(File.GetAttributes(path)&FileAttributes.System)!=0)throw new IOException("不能移动系统项目。");
+            var attr=File.GetAttributes(path);
+            if(move&&(attr&FileAttributes.System)!=0&&(attr&FileAttributes.Directory)==0)throw new IOException("不能移动系统项目。");
             if(folder.StartsWith(path+"\\",StringComparison.OrdinalIgnoreCase)||folder.Equals(path,StringComparison.OrdinalIgnoreCase))
                 throw new IOException("不能将文件夹放入自身或其子文件夹。");
             var target=Path.Combine(folder,Path.GetFileName(path));
@@ -157,7 +188,7 @@ static partial class Recycle {
         bool duplicate;
         var sources=TransferSources(paths,folder,move,app.Roots,out duplicate);
         if(sources.Length==0)return false;
-        var results=new Guard();
+        var results=new Guard(false);
         app.Copies++;
         try{
             bool done=Transfer(board.Handle,sources,folder,move,duplicate,results);

@@ -80,7 +80,7 @@ partial class GroupView {
 }
 static partial class Frost {
     internal static void TestScreens(Rect[] screens,Dictionary<Rect,string> paths,string transcoded,string registered){
-        SetMonitors(screens,paths,transcoded,registered,Position.Fill,Colors.Black);
+        SetMonitors(screens,paths.Select(p=>Tuple.Create(p.Key,p.Value)).ToList(),transcoded,registered,Position.Fill,Colors.Black);
     }
     internal static BitmapSource TestSurface(Rect screen){return Surface(screen);}
     internal static BitmapSource TestBlur(Rect screen){return Blurred(screen,12);}
@@ -114,6 +114,11 @@ static partial class Verification {
         Check(!Recycle.IsMove(drop),"truncated effect cannot cause a move");
         drop.SetData("Preferred DropEffect",new byte[]{2,0,0,0},false);
         Check(Recycle.IsMove(drop),"four-byte move effect parses from a byte array");
+        var padded=new DataObject(DataFormats.FileDrop,paths);
+        padded.SetData("Preferred DropEffect",new MemoryStream(new byte[]{2,0,0,0,0,0,0,0}),true);
+        Check(Recycle.IsMove(padded),"padded Win32 HGLOBAL drop effect stream still parses move");
+        Check(new Recycle.Guard(false).PreDeleteItem(0,IntPtr.Zero)==0&&new Recycle.Guard(true).PreDeleteItem(0,IntPtr.Zero)<0,
+            "transfer sink allows cross-volume source cleanup while recycle guard vetoes permanent delete");
         var allowed=GroupView.OutgoingEffects;
         Check(Recycle.DropEffect(portal,paths,0,allowed)==DragDropEffects.Move&&
             Recycle.DropEffect(portal,paths,DragDropKeyStates.ControlKey,allowed)==DragDropEffects.Copy,
@@ -157,6 +162,41 @@ static partial class Verification {
         var cut=Recycle.TestClipboard;
         Check(((MemoryStream)cut.GetData("Preferred DropEffect",false)).ToArray().SequenceEqual(new byte[]{2,0,0,0})&&
             Recycle.IsMove(cut),"cut writes DWORD move");
+        // Test custom-icon directory (FileAttributes.System on folder) move and Fence-to-Fence cut/paste repinning.
+        var customIconDir=Directory.CreateDirectory(Path.Combine(source,"custom-icon-folder")).FullName;
+        AddFiles(customIconDir,new[]{"note.txt"});
+        var dirAttr=File.GetAttributes(customIconDir);
+        File.SetAttributes(customIconDir,dirAttr|FileAttributes.System);
+        try{
+            Check(Recycle.RunTransfer(desk,new[]{customIconDir},inner,true,null)&&
+                !Directory.Exists(customIconDir)&&File.Exists(Path.Combine(inner,@"custom-icon-folder\note.txt")),
+                "custom-icon folder with System attribute can still be cut and moved");
+        }finally{
+            string movedDir=Path.Combine(inner,"custom-icon-folder");
+            if(Directory.Exists(movedDir)){File.SetAttributes(movedDir,dirAttr);Directory.Delete(movedDir,true);}
+        }
+        string pubDir=Directory.CreateDirectory(Path.Combine(root,"public-desktop")).FullName;
+        string publicShortcut=Path.Combine(pubDir,"共享快捷.txt");
+        File.WriteAllText(publicShortcut,"shared");
+        var prevRoots=h.Roots;
+        h.Roots=new[]{desktop,pubDir};
+        try{
+            var otherGroupTab=h.S.Groups[0].Tab;
+            h.S.Pin(otherGroupTab,new[]{desktopFile,publicShortcut});
+            Recycle.PutFiles(new[]{desktopFile,publicShortcut},true,h.Roots);
+            Recycle.Paste(desk,tab,null);
+            Check(tab.Pins.Contains(desktopFile)&&tab.Pins.Contains(publicShortcut)&&
+                !otherGroupTab.Pins.Contains(desktopFile)&&!otherGroupTab.Pins.Contains(publicShortcut)&&
+                File.Exists(publicShortcut)&&!File.Exists(Path.Combine(desktop,"共享快捷.txt"))&&Recycle.TestClipboard==null,
+                "cut and paste between ordinary groups repins user and public desktop items in place without UAC move");
+        }finally{
+            h.Roots=prevRoots;
+            if(File.Exists(publicShortcut))File.Delete(publicShortcut);
+            tab.Unpin(new[]{publicShortcut});
+        }
+        // Re-stage cut clipboard for portal cut-paste test below.
+        InvokeCommand(fileMenu,"剪切文件");
+        cut=Recycle.TestClipboard;
         var portalBox=h.S.Groups[1];portalBox.Tab.Folder=portal;
         desk.Folders[portalBox.Tab.Id]=inner;
         var target=new GroupView(desk,portalBox);
@@ -335,6 +375,11 @@ static partial class Verification {
             paths.Clear();
             Frost.TestScreens(new[]{a,b},paths,fallback+".missing",registered);
             Check(Pixel(Frost.TestSurface(a),18,18)==Colors.Green,"registry image remains the final fallback without COM and transcoded files");
+            // Mixed-DPI multi-monitor test: physical rect from IDesktopWallpaper differs in scale from Screen logical rect.
+            var mixedReported=new Dictionary<Rect,string>{{new Rect(-600,0,600,450),first},{b,registered}};
+            Frost.TestScreens(new[]{a,b},mixedReported,fallback+".missing",registered);
+            Check(Pixel(Frost.TestSurface(a),18,18)==Colors.Red&&Pixel(Frost.TestSurface(b),18,18)==Colors.Green,
+                "mixed-DPI multi-monitor order matches per-monitor wallpaper when physical and logical rects differ");
         }finally{Frost.UseFixture(Sample());}
     }
     static void PhaseThreeChecks(){

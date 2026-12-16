@@ -122,7 +122,7 @@ class Center:Window {
             S.HideNative=v;app.Save();
             if(app.Running){app.Desk.Render();UI.Later(app.SyncNativeIcons);}
         });hide.FontWeight=FontWeights.SemiBold;
-        Add(UI.Card(UI.Stack(hide,UI.Para("暂停或退出后恢复原设置。登录时的显示方式可在“外观与操作”中设置。"))));
+        Add(UI.Card(UI.Stack(hide,UI.Para("暂停或退出后恢复原设置。开启“开机自启”后，登录时将直接呈现整理后的桌面。"))));
         var links=new UniformGrid{Columns=app.Running?3:2};
         links.Children.Add(Quick(UI.Glyph("\uE710",20,UI.Blue),"新建分组","使用默认大小",()=>app.Create(false)));
         links.Children.Add(Quick(UI.Glyph("\uE8B7",20,UI.Blue),"文件夹入口","在桌面浏览目录",()=>app.Create(true)));
@@ -201,10 +201,13 @@ class Center:Window {
         Add(UI.Para("只对用户桌面和公共桌面上的文件生效。固定项目可通过右键菜单取消固定，恢复自动归类。"));
     }
 
-    static string LoginText(LoginMode mode){
-        if(mode==LoginMode.Immediate)return "当前用户登录时由任务计划程序立即启动，自动恢复上次的桌面布局。";
-        if(mode==LoginMode.Folder)return "正在使用启动文件夹，Windows 可能稍后启动桌格。关闭再开启可重试登录任务。";
-        return "开启后，当前用户登录 Windows 时会自动恢复上次保存的桌面布局。";
+    static string LoginText(LoginMode mode,bool hideNative){
+        if(mode==LoginMode.Off)return "开启后，登录 Windows 时自动启动桌格，并直接显示整理后的桌面布局。";
+        string channel=mode==LoginMode.Immediate?"已启用登录任务与注册表双重自启保障。":
+            mode==LoginMode.Registry?"已通过当前用户注册表启用开机自启。":"已通过启动目录启用开机自启。";
+        string detail=hideNative?"关机时保留隐藏系统图标状态，开机直接呈现整理后的桌面；暂停或退出会自动恢复原设置。":
+            "当前保留了 Windows 原图标；在“桌面概览”勾选隐藏原图标后，开机可直接呈现纯净的分区桌面。";
+        return channel+detail;
     }
     void Options(){
         Section("分组显示");
@@ -249,19 +252,13 @@ class Center:Window {
         )));
         Section("启动");
         var mode=Win.StartupMode();
-        var startupInfo=UI.Para(LoginText(mode));
-        var direct=UI.Check("登录时直接显示整理后的桌面",Win.DirectDesktop,v=>{
-            try{Win.DirectDesktop=v;app.UpdateLogin();}
-            catch(Exception ex){Rebuild();UI.Error(ex.Message);}
-        });
-        direct.IsEnabled=S.HideNative&&mode!=LoginMode.Off;
+        var startupInfo=UI.Para(LoginText(mode,S.HideNative));
         Add(UI.Card(UI.Stack(
-            UI.Check("登录 Windows 时自动启动桌格",mode!=LoginMode.Off,v=>{
-                try{Win.Startup(v);app.UpdateLogin();mode=Win.StartupMode();startupInfo.Text=LoginText(mode);direct.IsEnabled=S.HideNative&&mode!=LoginMode.Off;}
+            UI.Check("开机自启",mode!=LoginMode.Off,v=>{
+                try{Win.Startup(v);app.UpdateLogin();mode=Win.StartupMode();startupInfo.Text=LoginText(mode,S.HideNative);}
                 catch(Exception ex){Rebuild();UI.Error(ex.Message);}
             }),
-            startupInfo,direct,
-            UI.Para("需要自启并隐藏原图标。关机时保留 Windows 隐藏图标设置，登录时优先显示加密的分区预览。暂停或退出会恢复原设置。"),
+            startupInfo,
             UI.Check("启动时打开快速查看",S.StartPeek,v=>{S.StartPeek=v;app.Save();})
         )));
     }

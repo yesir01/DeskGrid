@@ -14,7 +14,7 @@ partial class Board {
     const int Prev=3,RootWindow=2,TopmostStyle=8,ChildStyle=0x40000000;
     const int PositionOnly=0x0013|0x0200; // No move, size, activation or owner changes.
     bool placing;
-    const uint ForegroundEvent=0x0003,MinimizeStart=0x0016,MinimizeEnd=0x0017,Reorder=0x8004;
+    const uint ForegroundEvent=0x0003,MoveSizeEnd=0x000B,MinimizeStart=0x0016,MinimizeEnd=0x0017;
     const uint OutOfContextSkipOwnProcess=0x0002;
     delegate void WinEventProc(IntPtr hook,uint kind,IntPtr window,int objectId,int child,uint thread,uint time);
     [DllImport("user32.dll")]static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,WinEventProc callback,uint process,uint thread,uint flags);
@@ -58,7 +58,7 @@ partial class Board {
         if(surfaceWatch.IsEnabled)return;
         hooks[0]=Hook(ForegroundEvent,ForegroundEvent);
         hooks[1]=Hook(MinimizeStart,MinimizeEnd);
-        hooks[2]=Hook(Reorder,Reorder);
+        hooks[2]=Hook(MoveSizeEnd,MoveSizeEnd);
         surfaceWatch.Start();UI.Later(Lower);
     }
     void StopSurface(){
@@ -69,8 +69,8 @@ partial class Board {
         }
     }
     void OnSurfaceEvent(IntPtr hook,uint kind,IntPtr window,int objectId,int child,uint thread,uint time){
-        if(!surfaceWatch.IsEnabled||IsPeek||App.Closing)return;
-        if(kind==Reorder&&(objectId!=0||child!=0))return;
+        if(!surfaceWatch.IsEnabled||IsPeek||App.Closing||App.SessionLocked)return;
+        if(objectId!=0||child!=0)return;
         if(!surfaceChange.IsEnabled)surfaceChange.Start();
     }
     internal static bool CoversScreen(string cls,PixelRect window,PixelRect screen){
@@ -94,7 +94,7 @@ partial class Board {
         return cls=="WorkerW"||cls=="Progman"?shell:IntPtr.Zero;
     }
     void MaintainDesktop(bool force){
-        if(placing||IsPeek||App.Closing||!App.Running||Handle==IntPtr.Zero||!IsVisible)return;
+        if(placing||IsPeek||App.Closing||!App.Running||App.SessionLocked||Handle==IntPtr.Zero||!IsVisible)return;
         if(!force&&IsFullscreenAppActive())return;
         if(Win.IsIconic(Handle)||!Win.IsWindowVisible(Handle)){
             Win.ShowWindowAsync(Handle,Win.IsIconic(Handle)?4:8);

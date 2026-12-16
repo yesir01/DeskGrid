@@ -20,12 +20,16 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.2.0";
+    internal const string ReleaseVersion="2.3.0";
     internal static bool Test,Login;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
         if(args.Length==2&&args[0]=="--install-product")return SetupBridge.Install(args[1]);
         if(args.Length==1&&args[0]=="--unregister-product")return SetupBridge.Remove();
+        if(args.Length==1&&args[0]=="--init-startup"){
+            try{Directory.CreateDirectory(Store.Home);Win.DefaultStartup();}catch(Exception ex){Log(ex);}
+            return 0;
+        }
         int pid;
         if(args.Length==2&&args[0]=="--restore-on-exit"&&int.TryParse(args[1],out pid)){Win.Guard(pid);return 0;}
         if(args.Length==1&&args[0]=="--pause"){
@@ -51,7 +55,6 @@ static class Program {
                 if(!Test){
                     owner=true;
                     PrepareStartup();
-                    if(Login)LoginFrame.Present();
                     Win.PrepareRecovery();
                 }
                 var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -62,10 +65,24 @@ static class Program {
                 UI.Theme();
                 app.SessionEnding+=delegate{h.EndSession();};
                 app.Exit+=delegate{h.Cleanup();};
+                DateTime lastRecovery=DateTime.MinValue;
                 app.DispatcherUnhandledException+=delegate(object obj,DispatcherUnhandledExceptionEventArgs e){
                     Log(e.Exception);e.Handled=true;
-                    h.Running=false;LoginFrame.Close();Win.NativeIcons(false);
-                    if(h.Desk!=null)h.Desk.Hide();
+                    var com=e.Exception as System.Runtime.InteropServices.COMException;
+                    bool lowMem=e.Exception is OutOfMemoryException||
+                        (com!=null&&(com.ErrorCode==unchecked((int)0x88980003)||com.ErrorCode==unchecked((int)0x8007000E)));
+                    if(lowMem&&h!=null&&!h.Closing&&(DateTime.UtcNow-lastRecovery).TotalSeconds>60){
+                        lastRecovery=DateTime.UtcNow;
+                        try{
+                            System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
+                            Material.Reset();h.Icons.ClearCache();Hub.CompactMemory();
+                            if(h.Running&&h.Desk!=null)UI.Later(()=>h.Desk.SchedulePosition());
+                            return;
+                        }catch(Exception recEx){Log(recEx);}
+                    }
+                    if(h!=null)h.Running=false;
+                    Win.NativeIcons(false);
+                    if(h!=null&&h.Desk!=null)h.Desk.Hide();
                     UI.Error("操作未完成，已暂停并尝试还原桌面图标。\n"+e.Exception.Message);
                 };
                 h.Signal=signal;h.Start();
@@ -94,8 +111,9 @@ partial class Hub {
     internal readonly ReleaseCheck Releases=new ReleaseCheck();
     public IconBank Icons=new IconBank();
     public EventWaitHandle Signal,PauseSignal,SetupSignal;
-    public bool Running,Closing;
+    public bool Running,Closing,SessionLocked;
     internal bool ReadingInitial;
+    int watchQueued;
     DateTime retryUntil;
     public string Status="",Conflicts="";
     public int Missing,Copies;
@@ -109,23 +127,24 @@ partial class Hub {
     bool busy,rerun,startPeek,autoKnown,autoEnabled;
     internal bool DirectEnabled{get{return Win.CanKeep(Win.DirectDesktop,autoEnabled,S.HideNative,Running&&Status=="");}}
     public void UpdateLogin(){
-        bool wasReady=autoKnown&&autoEnabled;
         autoEnabled=Win.ConfirmedLogin();
         autoKnown=true;
         SyncNativeIcons();
-        if(!Program.Test){
-            if(!DirectEnabled)LoginFrame.Forget();
-            else if(!wasReady||!File.Exists(LoginFrame.Cache))LoginFrame.Queue();
-        }
+        if(!Program.Test)LoginFrame.Forget();
     }
     public void EndSession(){
         if(!Program.Test){
-            // Save the final layout before fingerprinting it for the next logon.
+            // Save the final layout before logoff or shutdown.
             if(save.IsEnabled)Flush();
-            if(DirectEnabled&&LoginFrame.Pending)LoginFrame.TrySave(this,true);
             Win.EndSession(!autoKnown?Running&&S.HideNative:DirectEnabled);
         }
         Cleanup();
+    }
+    internal static void CompactMemory(){
+        try{
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2,GCCollectionMode.Optimized,false);
+        }catch{}
     }
     int counter,wallpaperRevision;
     DateTime day;
@@ -146,39 +165,40 @@ partial class Hub {
         if(first)S=State.Initial(Win.Work);
         if(initial==null)initial=ReadFiles();
         Desk=new Board(this);
-        if(LoginFrame.Active)Desk.ContentRendered+=delegate{LoginFrame.Close();};
         if(Program.Test)Desk.Opacity=0;
         else PauseSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid.Pause.v1");
         if(!Program.Test)SetupSignal=new EventWaitHandle(false,EventResetMode.AutoReset,SetupBridge.Channel(Win.Exe));
         messages=new HwndSource(new HwndSourceParameters("DeskGrid hotkeys"){Width=0,Height=0,WindowStyle=0,ParentWindow=new IntPtr(-3)});
         messages.AddHook(Handle);
         SystemEvents.DisplaySettingsChanged+=ScreenChanged;
+        SystemEvents.SessionSwitch+=SessionSwitched;
         ReadingInitial=true;
         ObserveScan(initial);
         tick.Start();
-        if(first){if(!Program.Test){Win.NativeIcons(false);LoginFrame.Close();}Show(0);}
+        if(first){if(!Program.Test){Win.NativeIcons(false);LoginFrame.Forget();}Show(0);}
         else{startPeek=S.StartPeek;ApplyDesktop();}
         // Paint the saved layout before starting the shell integrations and
         // disk watchers. A slow desktop directory must never block the board.
         UI.Later(delegate{
             if(Closing)return;
-            if(!Program.Test)Task.Run(()=>Updates.CleanupOldDownloads());
+            if(!Program.Test)Task.Run(()=>{Updates.CleanupOldDownloads();LoginFrame.Forget();});
             SetupTray();
             Watch();
             try{Win.DefaultStartup();}catch(Exception ex){
                 Program.Log(ex);
-                if(Running)Desk.Banner("请在外观与操作中检查登录自启设置");
+                if(Running)Desk.Banner("请在外观与操作中检查开机自启设置");
+                else if(Settings!=null){Status="未能自动设置开机自启，可在“外观与操作”中手动开启。";Settings.Rebuild();}
             }
             UpdateLogin();
         });
     }
     public void Enable(){
         ApplyDesktop();
-        Save();
+        Flush();
     }
     void ApplyDesktop(){
         if(Closing||S==null)return;
-        Running=true;Desk.Hidden=false;LoginFrame.Queue();
+        Running=true;Desk.Hidden=false;
         retryUntil=DateTime.UtcNow.AddSeconds(12);
         Desk.Position();Desk.Render();
         if(!Desk.IsVisible)Desk.Show();
@@ -199,6 +219,22 @@ partial class Hub {
         Running=false;LoginFrame.Close();Win.NativeIcons(false);Desk.Peek(false);Desk.Hide();Hotkeys();
         if(Settings!=null)Settings.Rebuild();
     }
+    public void SessionSwitched(object sender,SessionSwitchEventArgs args){
+        if(Closing)return;
+        if(args.Reason==SessionSwitchReason.SessionLock){
+            SessionLocked=true;
+            UI.Later(delegate{if(!Closing){Material.Reset();Icons.ClearCache();}});
+        }else if(args.Reason==SessionSwitchReason.SessionUnlock||
+                 args.Reason==SessionSwitchReason.RemoteConnect||
+                 args.Reason==SessionSwitchReason.RemoteDisconnect){
+            SessionLocked=false;
+            UI.Later(delegate{
+                if(Closing)return;
+                Material.Reset();CompactMemory();
+                Desk.SchedulePosition();
+            });
+        }
+    }
     public void ScreenChanged(object sender,EventArgs args){
         UI.Later(delegate{if(!Closing)Desk.SchedulePosition();});
     }
@@ -210,19 +246,21 @@ partial class Hub {
         }
         if(PauseSignal!=null&&PauseSignal.WaitOne(0)){Pause();Show(0);}
         if(Signal!=null&&Signal.WaitOne(0))Show(0);
-        if(!Running)return;
-        Desk.Maintain();LoginFrame.TrySave(this);
+        if(!Running||SessionLocked)return;
+        Desk.Maintain();
         if(DateTime.UtcNow<retryUntil){
             if(S.HideNative&&Status==""&&!Win.ManagingIcons)SyncNativeIcons();
             if(!busy&&Status!=""&&counter%4==3)Scan();
         }
         if(day!=DateTime.Today){day=DateTime.Today;UI.Try(()=>Store.Daily(S));Scan();}
         if(++counter%10==0){
-            Frost.Update();
-            if(wallpaperRevision!=Frost.Revision){
-                wallpaperRevision=Frost.Revision;
-                foreach(var view in Desk.Layer.Children.OfType<GroupView>())view.UpdateMaterial();
-            }
+            try{
+                Frost.Update();
+                if(wallpaperRevision!=Frost.Revision){
+                    wallpaperRevision=Frost.Revision;
+                    foreach(var view in Desk.Layer.Children.OfType<GroupView>())view.UpdateMaterial();
+                }
+            }catch(Exception ex){Program.Log(ex);}
             if(counter%100==0)UpdateLogin();
             if(S.HideNative&&Status=="")SyncNativeIcons();
             if(Watches.Count==0||counter%100==0)Scan();
@@ -234,11 +272,8 @@ partial class Hub {
     }
     public void Flush(){
         save.Stop();if(Program.Test)return;
-        try{
-            Store.Save(S,Store.FileName);
-            if(!S.HideNative||S.Private||S.StartPeek||S.Visible.Any(g=>g.Private))LoginFrame.Forget();
-            else if(DirectEnabled)LoginFrame.Queue();
-        }catch(Exception ex){Program.Log(ex);UI.Error("布局保存失败\n"+ex.Message);}
+        try{Store.Save(S,Store.FileName);}
+        catch(Exception ex){Program.Log(ex);UI.Error("布局保存失败\n"+ex.Message);}
     }
     public void Changed(bool rescan=false){
         // Bulk changes (including a restored layout) already request a scan.
@@ -265,13 +300,20 @@ partial class Hub {
         foreach(string path in paths.Take(64)){
             try{
                 if(path.StartsWith(@"\\")||!Directory.Exists(path))continue;
-                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size};
-                w.Changed+=OnChange;w.Created+=OnChange;w.Deleted+=OnChange;w.Renamed+=OnRename;w.Error+=delegate{UI.Later(()=>refresh.Again());};
+                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite};
+                w.Changed+=OnChange;w.Created+=OnChange;w.Deleted+=OnChange;w.Renamed+=OnRename;
+                w.Error+=delegate{UI.Later(delegate{if(!Closing){Watch();refresh.Again();}});};
                 w.EnableRaisingEvents=true;Watches.Add(w);
             }catch(Exception ex){Program.Log(ex);}
         }
     }
-    void OnChange(object sender,FileSystemEventArgs e){UI.Later(delegate{if(!Closing)refresh.Again();});}
+    void OnChange(object sender,FileSystemEventArgs e){
+        if(Interlocked.CompareExchange(ref watchQueued,1,0)!=0)return;
+        UI.Later(delegate{
+            Interlocked.Exchange(ref watchQueued,0);
+            if(!Closing&&!refresh.IsEnabled)refresh.Start();
+        });
+    }
     void OnRename(object sender,RenamedEventArgs e){
         UI.Later(delegate{
             if(Closing)return;
@@ -327,8 +369,6 @@ partial class Hub {
         if(scan.IsFaulted)result.Errors.Add(scan.Exception.GetBaseException().Message);
         if(scan.IsCanceled)result.Errors.Add("读取已取消");
         bool updateSurface=ReadingInitial||Status!=""||result.Errors.Count>0;
-        if(!Program.Test&&Running&&DirectEnabled&&(ReadingInitial||result.Files.Count!=Files.Count||
-            !result.Files.Select(e=>e.Path+e.Modified.Ticks).SequenceEqual(Files.Select(e=>e.Path+e.Modified.Ticks))))LoginFrame.Queue();
         // A pin added after this scan started may already have been read once by Bind.
         // Keep that answer until a scan covering the new pin replaces it.
         foreach(string path in S.Manual.SelectMany(t=>t.Pins)){
@@ -455,6 +495,7 @@ partial class Hub {
             tray.Visible=false;tray.ContextMenuStrip.Dispose();tray.Icon.Dispose();tray.Dispose();
         }
         SystemEvents.DisplaySettingsChanged-=ScreenChanged;
+        SystemEvents.SessionSwitch-=SessionSwitched;
     }
 }
 }

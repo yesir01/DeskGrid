@@ -205,7 +205,11 @@ static partial class Verification {
         try{
             PhaseTwoScan(h,Directory.CreateDirectory(Path.Combine(Root,"phase-two")).FullName);
             PhaseTwoIcons(new Entry(Win.Exe));
-            Check(LoginFrame.DelaySeconds==18,"login preview uses an 18 second quiet period");
+            string staleFrame=LoginFrame.Cache;
+            File.WriteAllBytes(staleFrame,new byte[]{1,2,3});
+            bool oldTest=Program.Test;
+            try{Program.Test=false;LoginFrame.Forget();}finally{Program.Test=oldTest;}
+            Check(!File.Exists(staleFrame),"legacy login bitmap cache is retired and cleaned up");
             h.Desk=new Board(h){Opacity=0};
             h.Desk.Show();Drain(90);
             PhaseTwoHost(h.Desk);

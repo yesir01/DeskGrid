@@ -12,7 +12,7 @@
 
 ## 安装与更新
 
-**2.2.0**　支持文件剪切、复制、粘贴和 F2 重命名。将文件和子文件夹拖入文件夹入口即可移动或复制。组内可框选项目、用方向键导航，标题栏可自动隐藏。桌格会记住多屏布局，毛玻璃支持各屏独立壁纸及居中、平铺显示。新增此电脑、回收站等系统入口，拖动和刷新更流畅，后台功耗更低。
+**2.3.0**　整合为单一「开机自启」开关，采用任务计划程序与当前用户注册表双重自启保障，修复在部分电脑及安全软件环境下开机不自启的问题。修复跨盘、跨窗口和分组之间 Ctrl+X 剪切粘贴报错与失效的问题。移除全屏登录预览缓存并优化毛玻璃、壁纸解码及多屏远程桌面连接期间的内存占用与渲染稳定性。
 
 1. 在最新正式版的附件中下载 `DeskGrid-Setup-版本号-x64.exe`。需要 Windows x64 和 .NET Framework 4.8。本版未做 Authenticode 签名，请确认下载来源。
 2. 双击安装程序，在当前账户下选择安装位置。已有 1.x 便携版时，先从托盘退出，再选择原目录。
@@ -47,7 +47,7 @@
 
 ## 发布新版
 
-维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.2.0`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
+维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.3.0`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
 
 ```powershell
 $v = (Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
@@ -55,4 +55,4 @@ if ($v -notmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') { th
 gh release create "v$v" ".\DeskGrid-Setup-$v-x64.exe" --repo yesir01/DeskGrid --target (git rev-parse HEAD) --title "桌格 DeskGrid $v" --notes-file .\checks\release-notes.md --latest
 ```
 
-运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.2.0`。请保留安装包的原始文件名。
+运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.3.0`。请保留安装包的原始文件名。

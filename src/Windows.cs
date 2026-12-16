@@ -193,7 +193,7 @@ static partial class Win {
 
 }
 sealed partial class IconBank {
-    const int Limit=1024,Trim=128;
+    const int Limit=256,Trim=64;
     sealed class Cached {
         internal string Key;
         internal BitmapSource Icon;
@@ -222,7 +222,8 @@ sealed partial class IconBank {
         Thread worker=new Thread(Loop){IsBackground=true,Name="Shell icons"};
         worker.SetApartmentState(ApartmentState.STA);worker.Start();
     }
-    internal void Stop(){jobs.CompleteAdding();wait.Clear();}
+    internal void Stop(){jobs.CompleteAdding();wait.Clear();ClearCache();}
+    internal void ClearCache(){cache.Clear();recency.Clear();}
     void Loop(){
         foreach(Job job in jobs.GetConsumingEnumerable()){
             if(jobs.IsAddingCompleted)break;

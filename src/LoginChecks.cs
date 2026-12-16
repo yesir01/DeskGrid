@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Windows.Controls;
 
 namespace DeskGrid {
@@ -28,37 +29,12 @@ static partial class Verification {
         Check(Win.CanKeep(true,true,true,true)&&!Win.CanKeep(false,true,true,true)&&!Win.CanKeep(true,false,true,true)&&
             !Win.CanKeep(true,true,false,true)&&!Win.CanKeep(true,true,true,false),"logoff keeps icons hidden only with enabled healthy desktop, auto-start and consent");
     }
-    static void LoginFrameChecks(Hub h){
-        Check(Win.DirectDesktop&&h.DirectEnabled,"direct desktop enabled for healthy startup");
-        var raw=LoginFrame.Render(h.Desk);
-        Check(raw!=null&&raw.Length>1024,"render only visible group surfaces for login");
-        long expected=64;
-        foreach(var view in h.Desk.Layer.Children.OfType<GroupView>())
-            expected+=16+4L*(int)Math.Round(view.ActualWidth*Win.Scale)*(int)Math.Round(view.ActualHeight*Win.Scale);
-        Check(raw.LongLength==expected,"login preview uses one exact-size frame with no spare pixel buffers");
-        var encoded=LoginFrame.Encode(raw);
-        Check(!encoded.Take(32).SequenceEqual(raw.Take(32))&&LoginFrame.Read(encoded,false)==h.S.Visible.Count(),
-            "current-user protected login frame decodes all groups");
-        h.S.Private=true;
-        Check(LoginFrame.Render(h.Desk)==null,"privacy mode suppresses login preview");
-        h.S.Private=false;
-        h.S.Groups[0].Private=true;
-        Check(!LoginFrame.Eligible(h.Desk),"private group suppresses login preview");
-        h.S.Groups[0].Private=false;
-        string original=File.ReadAllText(Store.FileName);
-        try{
-            File.AppendAllText(Store.FileName," ");
-            Check(LoginFrame.Read(encoded,false)==0,"layout change rejects stale login frame");
-        }finally{File.WriteAllText(Store.FileName,original);}
-        encoded[encoded.Length-1]^=1;
-        bool rejected=false;
-        try{LoginFrame.Read(encoded,false);}catch(System.Security.Cryptography.CryptographicException){rejected=true;}
-        Check(rejected,"damaged login frame cannot be displayed");
-    }
     static void LoginChecks(){
         if(!Program.Test)throw new InvalidOperationException();
         // Build the real Windows definition in memory only. Registration is tested
-        // against the private test state and never touches the user's task folder.
+        // against the private test state and never touches the user's task folder or registry.
+        string expectedAccount;
+        using(var id=WindowsIdentity.GetCurrent())expectedAccount=!string.IsNullOrEmpty(id.Name)?id.Name:id.User.Value;
         dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
         try{
             scheduler.Connect();
@@ -69,8 +45,8 @@ static partial class Verification {
             Check((int)def.Triggers.Count==1&&(int)trigger.Type==9&&(bool)trigger.Enabled&&
                 (string.IsNullOrEmpty(delay)||delay=="PT0S"),"logon definition has one user logon trigger and no delay");
             Check((int)def.Principal.LogonType==3&&(int)def.Principal.RunLevel==0&&
-                (string)trigger.UserId==(string)def.Principal.UserId&&!string.IsNullOrEmpty((string)trigger.UserId),
-                "logon uses the current interactive account without elevation");
+                (string)trigger.UserId==expectedAccount&&(string)def.Principal.UserId==expectedAccount,
+                "logon uses the current interactive account name without elevation");
             Check((int)def.Actions.Count==1&&(int)action.Type==0&&(string)action.Path==Win.Exe&&
                 (string)action.Arguments=="--login"&&(string)action.WorkingDirectory==Path.GetDirectoryName(Win.Exe),
                 "logon starts DeskGrid directly with no scripts");
@@ -87,17 +63,31 @@ static partial class Verification {
             string marker=Path.Combine(Store.Home,"login-initialized.txt");
             File.WriteAllText(marker,"1");Win.DefaultStartup();
             Check(Win.StartupMode()==LoginMode.Off,"preserves disabled 1.5 startup without creating a new task");
+            // 1) Task scheduler blocked (e.g. 360 / EDR): falls back cleanly to HKCU\...\Run registry!
             Win.TestSchedulerUnavailable=true;
+            Win.TestRegistryUnavailable=false;
             Win.Startup(true);
-            Check(Win.StartupMode()==LoginMode.Folder&&File.Exists(Win.StartupLink),"unavailable scheduler preserves a startup shortcut");
-            Win.Startup(false);Check(!File.Exists(Win.StartupLink),"folder fallback can be turned off");
-            Win.Startup(true);File.WriteAllText(marker,"1");Win.TestSchedulerUnavailable=false;
+            Check(Win.StartupMode()==LoginMode.Registry&&Win.RegistryRun(null)&&!File.Exists(Win.StartupLink)&&Win.DirectDesktop,
+                "unavailable scheduler falls back to HKCU Run registry without needing Startup shortcut");
+            // 2) Both scheduler and registry blocked: falls back to native IShellLinkW Startup shortcut!
+            Win.TestRegistryUnavailable=true;
+            Win.Startup(true);
+            Check(Win.StartupMode()==LoginMode.Folder&&File.Exists(Win.StartupLink),"unavailable scheduler and registry falls back to native IShellLinkW shortcut");
+            Win.Startup(false);
+            Check(!File.Exists(Win.StartupLink)&&!Win.DirectDesktop,"folder fallback and direct desktop turn off together");
+            // 3) Upgrade from fallback to dual-channel (Task + Registry Run) when available again!
+            Win.Startup(true);
+            Win.TestSchedulerUnavailable=false;Win.TestRegistryUnavailable=false;
             Win.DefaultStartup();
-            Check(Win.StartupMode()==LoginMode.Immediate&&!File.Exists(Win.StartupLink),"migrates an enabled shortcut to a single logon task");
+            Check(Win.StartupMode()==LoginMode.Immediate&&Win.RegistryRun(null)&&!File.Exists(Win.StartupLink),
+                "DefaultStartup upgrades fallback to dual-channel task + registry Run and cleans old shortcut");
             Win.Startup(false);Win.DefaultStartup();
-            Check(Win.StartupMode()==LoginMode.Off&&!File.Exists(Win.StartupLink),"disabled logon stays disabled after restart");
+            Check(Win.StartupMode()==LoginMode.Off&&!Win.RegistryRun(null)&&!File.Exists(Win.StartupLink),
+                "disabled logon stays disabled across all three channels after restart");
         }finally{
-            Win.TestSchedulerUnavailable=false;Win.TestLoginEnabled=false;Store.Home=home;
+            Win.TestSchedulerUnavailable=false;Win.TestRegistryUnavailable=false;
+            Win.TestLoginEnabled=false;Win.TestRegistryCommand=null;Win.DirectDesktop=true;
+            Store.Home=home;
         }
     }
     static void DelayedReadChecks(string data,string pub){
