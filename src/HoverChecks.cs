@@ -9,8 +9,17 @@ using System.Web.Script.Serialization;
 namespace DeskGrid {
 static partial class Verification {
     static void HoverChecks(Hub h){
-        Check(GroupView.RollDuration(400,400)==300&&GroupView.RollDuration(100,400)==150&&
-            GroupView.RollDuration(1,400)==75,"full 300 ms travel with shorter reversal for partially visible content");
+        Check(GroupView.RollDuration(400,400)==345&&GroupView.RollDuration(100,400)==172.5&&
+            GroupView.RollDuration(1,400)==75,"full 345 ms travel with shorter reversal for partially visible content");
+        Check(GroupView.StepMs(-1)==0&&GroupView.StepMs(16)==16&&GroupView.StepMs(200)==25,"frame time ignores backwards ticks and limits catch-up");
+        Check(GroupView.Progress(0)==0&&GroupView.Progress(1)==1,"roll curve preserves both endpoints");
+        double previous=0;
+        for(int i=1;i<=1000;i++){
+            double x=GroupView.Progress(i/1000.0);
+            if(x<previous||x-previous>.00132)throw new InvalidOperationException("nonuniform roll curve");
+            previous=x;
+        }
+        Check(previous==1,"continuous roll with bounded edge velocity");
         var prior=h.S;var d=h.Desk;var sample=State.Initial(Win.Work);
         var path=Path.Combine(Root,"hover.json");
         var json=new JavaScriptSerializer().Serialize(sample).Replace("\"HoverCloseMs\":0,","").Replace("\"HoverCloseMs\":null,","");
@@ -23,7 +32,7 @@ static partial class Verification {
         var v=find();
         Action enter=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
         Action exit=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
-        enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==300,"hover starts 300 ms opening transition");
+        enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==345,"hover starts 345 ms opening transition");
         var originalCache=v.CacheMode;
         Check(originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>2000000||
             Math.Max(v.Width,v.Height)*Win.Scale>4096,"bounded hover bitmap cache during animation");
@@ -31,7 +40,7 @@ static partial class Verification {
         Check(cache==null||v.Width*v.Height*Math.Pow(Win.Scale*cache.RenderAtScale,2)<=800001,"animated bitmap stays within pixel budget");
         Drain(115);
         Check(v.VisiblePaneHeight>Box.HeaderHeight&&v.VisiblePaneHeight<v.Height,"opening reveals a partial frame while keeping content at full size");
-        Drain(260);
+        Drain(420);
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.Height>Box.HeaderHeight,"opening completes at full height");
         Check(v.CacheMode==null,"idle open pane has no bitmap");
         exit();originalCache=v.CacheMode;Check(!v.HoverOpen&&v.InTransition,"zero delay starts closing transition before MouseLeave returns");
@@ -40,11 +49,11 @@ static partial class Verification {
         Check(middle>Box.HeaderHeight&&middle<v.Height,"closing reveals an intermediate frame");
         enter();Check(v.HoverOpen&&v.InTransition&&Math.Abs(v.VisiblePaneHeight-middle)<2,"reversing a transition resumes at the visible height");
         Check(object.ReferenceEquals(v.CacheMode,originalCache),"reversal preserves the cached group surface");
-        Drain(395);
+        Drain(525);
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.HoverOpen,"old completion cannot close a reopened group");
         exit();Drain(135);
-        Check(v.InTransition&&v.VisiblePaneHeight>Box.HeaderHeight,"300 ms closing transition is still active at midpoint");
-        Drain(260);
+        Check(v.InTransition&&v.VisiblePaneHeight>Box.HeaderHeight,"345 ms closing transition is still active at midpoint");
+        Drain(420);
         Check(!v.InTransition&&v.Height==Box.HeaderHeight,"closing completes on the original title bar");
         Check(v.Clip==null&&v.Height==Box.HeaderHeight,"completed animation leaves no clip or hidden hit area");
         Check(v.CacheMode==null,"completed close releases the animated pane bitmap");
@@ -52,13 +61,13 @@ static partial class Verification {
         Check(!v.FinishStalledRoll(1)&&v.FinishStalledRoll(3)&&v.HoverOpen&&v.Clip==null&&v.CacheMode==null,"stalled opening settles without clipping");
         exit();
         Check(v.FinishStalledRoll(3)&&!v.HoverOpen&&v.Height==Box.HeaderHeight&&v.CacheMode==null,"stalled closing releases surface");
-        enter();Drain(370);
+        enter();Drain(525);
         var chevron=Descend<Button>(v).First(k=>Convert.ToString(k.ToolTip)=="展开或收起");
-        Click(chevron);Drain(380);
+        Click(chevron);Drain(525);
         Check(!v.HoverOpen&&first.Hover&&!first.Fold&&v==find(),"manual fold does not turn off per-group hover");
-        exit();enter();Drain(380);
+        exit();enter();Drain(525);
         Check(v.HoverOpen&&v.Height>Box.HeaderHeight,"pointer can reopen a manually folded hover group");
-        exit();Drain(380);
+        exit();Drain(525);
         var tile=Descend<Border>(v).FirstOrDefault(x=>x.Tag is Entry);
         h.Bind();v.Refresh();
         Check(tile!=null&&Descend<Border>(v).Any(x=>x==tile),"unchanged scan preserves existing icon controls");
@@ -66,7 +75,7 @@ static partial class Verification {
         enter();exit();Drain(55);
         Check(v.HoverOpen,"custom hover delay keeps group visible before deadline");
         Drain(230);Check(!v.HoverOpen&&v.InTransition,"custom delay starts animation after deadline");
-        Drain(395);Check(v.Height==Box.HeaderHeight,"delayed animation settles at title height");
+        Drain(525);Check(v.Height==Box.HeaderHeight,"delayed animation settles at title height");
         enter();exit();Drain(35);enter();Drain(270);
         Check(v.HoverOpen,"re-entering cancels pending hover timer");
         exit();v.HoverMenu(true);Drain(255);

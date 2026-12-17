@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.3.3";
+    internal const string ReleaseVersion="2.3.4";
     internal static bool Test,Login;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -52,8 +52,8 @@ static class Program {
             bool first;
             using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid."+(Test?Guid.NewGuid().ToString():"Show.v1"),out first)){
                 if(!first){if(SignalSettings(Login))signal.Set();return 0;}
-                // Avoid driver allocations for the always-on transparent desktop.
-                if(!File.Exists(Path.Combine(Store.Home,"hardware.txt")))
+                // Let WPF use the graphics driver unless compatibility mode is requested.
+                if(File.Exists(Path.Combine(Store.Home,"software.txt")))
                     System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
                 try{StartJournal();}catch{} // Diagnostics are optional even during startup.
                 if(!Test){

@@ -64,7 +64,7 @@ static partial class Verification {
             d.Render();Drain(55);
             v=d.Layer.Children.OfType<GroupView>().Single(q=>q.Group==lower);
             v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
-            Drain(390);
+            Drain(525);
         };
         load(1);open();
         Check(v.Height==144&&LastRowFits(v,1)&&lower.H==483,"auto-fit one icon without storing a new manual height");

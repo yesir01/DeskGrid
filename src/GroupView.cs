@@ -130,7 +130,6 @@ partial class GroupView:Border {
         color=b.Light?UI.Ink:UI.White;dim=b.Light?"#31405D":"#DCE5F9";
         PreviewMouseRightButtonDown+=delegate{pressedShift=ShellMenu.Shift;};
         if(board.Covered(b)){Cover();return;}
-        if(Hover)PrepareRoll();
         Grid all=new Grid();Child=all;
         head=(Border)Header();
         tools=new StackPanel();

@@ -1,36 +1,53 @@
 ﻿using System;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
-using System.Windows.Threading;
 
 namespace DeskGrid {
 partial class GroupView {
-    internal const int RollMs=300;
+    internal const int RollMs=345;
     RectangleGeometry revealClip;
     long rollStarted;
     internal double RollSeconds{get{return revealClip==null?0:(System.Diagnostics.Stopwatch.GetTimestamp()-rollStarted)/(double)System.Diagnostics.Stopwatch.Frequency;}}
     internal bool InTransition{get{return revealClip!=null;}}
     internal bool HoverOpen{get{return expanded;}}
     internal double VisiblePaneHeight{get{return revealClip==null?Height:revealClip.Rect.Height;}}
-    static readonly SineEase rollEase=CreateEase();
-    static SineEase CreateEase(){
-        var curve=new SineEase{EasingMode=EasingMode.EaseInOut};
-        curve.Freeze();return curve;
+    // WPF can skip a clock tick while creating the first surface. Advance
+    // only on distinct composition frames and bound catch-up after a stall.
+    TimeSpan? lastFrame;
+    double rollFrom,rollTo,elapsedMs,durationMs,largestGap;
+    int frameCount;
+    internal static double StepMs(double ms){return Math.Max(0,Math.Min(ms,25));}
+    internal static double Progress(double t){
+        // A long constant-speed section keeps the peak edge velocity low.
+        const double a=.18,d=.30;
+        const double speed=1/(1-(a+d)/2);
+        if(t<=0)return 0;
+        if(t>=1)return 1;
+        if(t<a)return speed*t*t/(2*a);
+        if(t>1-d)return 1-speed*(1-t)*(1-t)/(2*d);
+        return speed*(t-a/2);
     }
-    static bool prepared;
-    internal static void PrepareRoll(){
-        if(prepared)return;
-        prepared=true;
-        // Initialize the WPF animation clock once, after the desktop's first
-        // paint. The detached geometry has no pixels and no recurring timer.
-        Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(delegate{
-            var clip=new RectangleGeometry(new Rect(0,0,1,1));
-            var animation=new RectAnimation(clip.Rect,new Rect(0,0,1,2),TimeSpan.FromMilliseconds(1)){
-                EasingFunction=rollEase,FillBehavior=FillBehavior.Stop
-            };
-            clip.BeginAnimation(RectangleGeometry.RectProperty,animation);
-        }));
+    void OnRollFrame(object sender,EventArgs args){
+        if(revealClip==null)return;
+        var now=((RenderingEventArgs)args).RenderingTime;
+        if(lastFrame.HasValue){
+            if(lastFrame.Value==now)return;
+            double gap=(now-lastFrame.Value).TotalMilliseconds;
+            largestGap=Math.Max(largestGap,gap);
+            elapsedMs+=StepMs(gap);
+        }else elapsedMs=StepMs(RollSeconds*1000);
+        lastFrame=now;frameCount++;
+        if(elapsedMs<durationMs){
+            revealClip.Rect=Slice(rollFrom+(rollTo-rollFrom)*Progress(elapsedMs/durationMs));
+            return;
+        }
+        bool open=expanded;
+        double took=RollSeconds;
+        StopRoll();
+        Journal.Rate("roll.done."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+"动画完成，实际 "+(took*1000).ToString("0")+"ms 绘制回调 "+frameCount+" 最大间隔 "+largestGap.ToString("0.0")+"ms");
+        if(took>durationMs/1000+1)Journal.RateWarn("roll.slow."+b.Id,10000,"Roll",LogName+" 动画耗时 "+(took*1000).ToString("0")+"ms");
+        if(!open)Expand(false);
+        else if(refitPending)RefreshFit();
     }
     static bool CacheFits(double width,double height){
         double x=width*Win.Scale,y=height*Win.Scale;
@@ -57,9 +74,9 @@ partial class GroupView {
     }
     void StopRoll(bool preserveCache=false){
         if(revealClip==null)return;
-        var old=revealClip;revealClip=null;if(!preserveCache)ReleasePane();
+        CompositionTarget.Rendering-=OnRollFrame;
+        revealClip=null;if(!preserveCache)ReleasePane();
         Clip=null;
-        old.BeginAnimation(RectangleGeometry.RectProperty,null);
     }
     Rect Slice(double height){
         return new Rect(0,opensAbove?Height-height:0,Width,height);
@@ -92,21 +109,8 @@ partial class GroupView {
         double ms=reverse?RollDuration(travel,Height-Box.HeaderHeight):RollMs;
         Journal.Rate("roll."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+(reverse?"（中途反转）":"")+" 高度 "+
             start.ToString("0")+"→"+end.ToString("0")+" 宽 "+Width.ToString("0")+(opensAbove?" 向上":"")+" "+ms.ToString("0")+"ms 位图缓存="+(CacheMode!=null));
-        var animation=new RectAnimation(Slice(start),Slice(end),TimeSpan.FromMilliseconds(ms)){
-            EasingFunction=rollEase
-        };
-        animation.Completed+=delegate{
-            if(revealClip!=clip)return;
-            double took=RollSeconds;
-            Journal.Rate("roll.done."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+"动画完成，实际 "+(took*1000).ToString("0")+"ms");
-            if(took>ms/1000+1)Journal.RateWarn("roll.slow."+b.Id,10000,"Roll",LogName+" 动画计划 "+ms.ToString("0")+"ms，实际 "+(took*1000).ToString("0")+"ms");
-            StopRoll();
-            if(!open)Expand(false);
-            else{
-                if(refitPending)RefreshFit();
-            }
-        };
-        clip.BeginAnimation(RectangleGeometry.RectProperty,animation);
+        rollFrom=start;rollTo=end;durationMs=ms;elapsedMs=0;lastFrame=null;frameCount=0;largestGap=0;
+        CompositionTarget.Rendering+=OnRollFrame;
     }
 }
 }

@@ -12,7 +12,7 @@
 
 ## 安装与更新
 
-**2.3.3**　悬停动画期间短暂缓存分组，结束后释放。启用分区时先确认 Windows 桌面图标已隐藏，再显示分组。布局快照改为仅手动保存，升级会清理旧版自动生成的「自动」「排列前」「恢复前」快照。
+**2.3.4**　展开和收起按绘制帧推进，遇到卡顿时限制单帧跳动。动画结束后释放临时缓存并停止绘制回调。启用分区时先确认 Windows 桌面图标已隐藏，再显示分组。布局快照改为仅手动保存，升级会清理旧版自动生成的「自动」「排列前」「恢复前」快照。
 
 1. 在最新正式版的附件中下载 `DeskGrid-Setup-版本号-x64.exe`。需要 Windows x64 和 .NET Framework 4.8。本版未做 Authenticode 签名，请确认下载来源。
 2. 双击安装程序，在当前账户下选择安装位置。已有 1.x 便携版时，先从托盘退出，再选择原目录。
@@ -38,7 +38,7 @@
 
 右键托盘中的桌格图标，选择「打开日志文件夹」，即可查看 `%LOCALAPPDATA%\DeskGrid\Logs` 下的日志。后台每 5 秒检查界面响应和私有内存，通常每分钟记录一次摘要。日志仅保存在本机，单卷约 4 MB，每天最多 6 卷，保留约 7 天。异常信息可能包含路径，分享前请检查。内存告警时会尝试读取显存数据，在 Logs 目录创建 gpu.txt 可在常规摘要中也记录显存。
 
-软件渲染可能增加动画期间的 CPU 占用。如需恢复 WPF 默认渲染，请在 %LOCALAPPDATA%\DeskGrid 下新建空文件 hardware.txt 并重启桌格。删除该文件后重启即可恢复软件渲染。
+默认允许 WPF 使用硬件加速以减少展开和收起时的卡顿，显卡驱动可能占用更多共享内存。若出现显卡兼容性问题，或希望降低内存占用，请在 %LOCALAPPDATA%\DeskGrid 下新建空文件 software.txt 并重启桌格。删除该文件后重启即可恢复默认模式。旧版的 hardware.txt 无需保留。
 
 在该文件夹中新建空文件 `quiet.txt` 并重启桌格，可关闭详细调试日志。删除该文件并重启即可恢复。
 
@@ -55,7 +55,7 @@
 
 ## 发布新版
 
-维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.3.3`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
+维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.3.4`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
 
 ```powershell
 $v = (Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
@@ -63,4 +63,4 @@ if ($v -notmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') { th
 gh release create "v$v" ".\DeskGrid-Setup-$v-x64.exe" --repo yesir01/DeskGrid --target (git rev-parse HEAD) --title "桌格 DeskGrid $v" --notes-file .\checks\release-notes.md --latest
 ```
 
-运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.3.3`。请保留安装包的原始文件名。
+运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.3.4`。请保留安装包的原始文件名。
