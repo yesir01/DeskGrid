@@ -152,6 +152,7 @@ partial class Board:Window {
         // WM_SETTINGCHANGE also covers unrelated preferences. Never tear down a
         // live drag or hover for e.g. a keyboard or sound setting notification.
         if(msg==0x7e||msg==0x02e0||msg==0x1a&&(wp.ToInt64()==0x2f||wp.ToInt64()==0x14||wp.ToInt64()==0x43)){
+            Journal.Rate("board.msg."+msg,3000,"Board","窗口消息 0x"+msg.ToString("X")+" wParam=0x"+wp.ToInt64().ToString("X")+"，安排重新定位");
             SchedulePosition(msg==0x02e0?(int)(wp.ToInt64()&0xffff):0);
         }
         if(msg==0x112&&(wp.ToInt64()&0xfff0)==0xf020&&!IsPeek){handled=true;UI.Later(Lower);}
@@ -164,6 +165,7 @@ partial class Board:Window {
         UI.Later(delegate{
             geometryPending=false;
             if(App.Closing)return;
+            Journal.Count("Board.Reposition");
             Win.RefreshScale(pendingDpi);pendingDpi=0;
             Material.Reset();Position();
             if(App.Running)Render();
@@ -173,6 +175,8 @@ partial class Board:Window {
     public void Position(){Position(DesktopArea.Read());}
     void Position(DesktopArea area){
         if(DraggingGroups||Sizing!=null)CancelPointer();
+        if(Area==null||Area.Signature!=area.Signature)
+            Journal.Info("Board","桌面区域 "+(Area==null?"(初始)":Area.Signature)+" → "+area.Signature+"  窗口像素 "+area.Extent.Width+"x"+area.Extent.Height);
         Area=area;Bounds=DesktopArea.Logical(Area.Extent);
         root.Clip=Area.Clip();
         Left=Bounds.Left;Top=Bounds.Top;Width=Bounds.Width;Height=Bounds.Height;
@@ -204,7 +208,10 @@ partial class Board:Window {
             nextCheck=DateTime.UtcNow.AddSeconds(2);
             if(!IsFullscreenAppActive()){
                 var updated=DesktopArea.Read();
-                if(updated.Signature!=Area.Signature)SchedulePosition();
+                if(updated.Signature!=Area.Signature){
+                    Journal.Rate("board.signature",5000,"Board","巡检发现工作区变化 "+Area.Signature+" → "+updated.Signature);
+                    SchedulePosition();
+                }
                 else{
                     DesktopArea.Edges rect;
                     if(!Win.IsIconic(Handle)&&DesktopArea.GetWindowRect(Handle,out rect)&&rect.Rect!=Area.Extent)Area.Apply(Handle);
@@ -220,6 +227,7 @@ partial class Board:Window {
     }
     public void Render(){
         if(App.Closing)return;
+        Journal.Count("Board.Render");
         if(DraggingGroups||Sizing!=null)CancelPointer();
         Chosen.RemoveWhere(b=>!S.Visible.Contains(b)||b.Locked||S.Lock);
         Layer.Background=IsPeek?UI.Paint("#08132C",.58):S.HideNative&&!App.ReadingInitial&&App.Status==""?UI.Paint("#000000",.005):Brushes.Transparent;
@@ -254,6 +262,16 @@ partial class Board:Window {
         if(!S.Visible.Any()&&!Hidden)Banner("空白桌面  ·  右键拖动绘制分组");
     }
     public void Refresh(){foreach(GroupView g in Layer.Children.OfType<GroupView>().ToList())g.Refresh();}
+    internal string DiagnosticState(){
+        var views=Layer.Children.OfType<GroupView>().ToList();
+        var sb=new System.Text.StringBuilder();
+        sb.Append("桌面窗口 ").Append(Area==null?"?":Area.Extent.Width+"x"+Area.Extent.Height).Append("px 可见=").Append(IsVisible)
+          .Append(" 快速查看=").Append(IsPeek).Append(" 拖动=").Append(Moving).Append(" 调整尺寸=").Append(Sizing!=null)
+          .Append(" 捕获=").Append(Mouse.Captured==null?"无":Mouse.Captured.GetType().Name)
+          .Append(" 层元素=").Append(Layer.Children.Count).Append(" 分组视图=").Append(views.Count);
+        foreach(var v in views)sb.Append("\n    ").Append(v.DiagnosticState());
+        return sb.ToString();
+    }
     public void Toggle(){
         if(IsPeek)Peek(false);Hidden=!Hidden;Render();
         if(Hidden)Banner("分组已隐藏  ·  "+(S.Hotkeys&&S.Shortcuts[1]!=0?App.KeyName(1):"托盘菜单")+" 恢复");

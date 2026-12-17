@@ -51,6 +51,8 @@ static partial class Verification {
             "icon tiers distinguish regular, extra large and jumbo");
         Check(large!=null&&large.IsFrozen&&large.PixelWidth>=48&&jumbo!=null&&jumbo.IsFrozen&&jumbo.PixelWidth>=256,
             "system image lists provide frozen HD icons, widths "+(large==null?0:large.PixelWidth)+" / "+(jumbo==null?0:jumbo.PixelWidth));
+        var compact=IconBank.CompactIcon(jumbo);
+        Check(compact.IsFrozen&&compact.PixelWidth==128&&compact.PixelHeight==128,"cached jumbo icon owns a reduced pixel buffer");
         int calls=0,received=0;
         var bank=new IconBank(delegate(Entry item,double size){
             Interlocked.Increment(ref calls);

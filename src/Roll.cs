@@ -8,6 +8,8 @@ namespace DeskGrid {
 partial class GroupView {
     internal const int RollMs=300;
     RectangleGeometry revealClip;
+    long rollStarted;
+    internal double RollSeconds{get{return revealClip==null?0:(System.Diagnostics.Stopwatch.GetTimestamp()-rollStarted)/(double)System.Diagnostics.Stopwatch.Frequency;}}
     internal bool InTransition{get{return revealClip!=null;}}
     internal bool HoverOpen{get{return expanded;}}
     internal double VisiblePaneHeight{get{return revealClip==null?Height:revealClip.Rect.Height;}}
@@ -32,19 +34,28 @@ partial class GroupView {
     }
     static bool CacheFits(double width,double height){
         double x=width*Win.Scale,y=height*Win.Scale;
-        return x>0&&y>0&&x<=4096&&y<=4096&&x*y<=3000000;
+        return x>0&&y>0&&x<=4096&&y<=4096&&x*y<=1000000;
     }
     void CachePane(){
-        if(!CacheFits(Width,Height)){ReleasePane();return;}
-        if(CacheMode==null)
+        if(RenderOptions.ProcessRenderMode==System.Windows.Interop.RenderMode.SoftwareOnly||!CacheFits(Width,Height)){ReleasePane();return;}
+        if(CacheMode==null){
+            Journal.Count("BitmapCache.Alloc");
             CacheMode=new BitmapCache{SnapsToDevicePixels=true};
+        }
     }
     void ReleasePane(){
+        if(CacheMode!=null)Journal.Count("BitmapCache.Release");
         CacheMode=null;
     }
-    void StopRoll(){
+    internal bool FinishStalledRoll(double seconds){
+        if(!InTransition||seconds<=2)return false;
+        Journal.RateWarn("hover.stuck."+b.Id,10000,"Hover",LogName+" 动画超过 2 秒，清除裁剪并恢复目标状态");
+        Expand(expanded);
+        return true;
+    }
+    void StopRoll(bool preserveCache=false){
         if(revealClip==null)return;
-        var old=revealClip;revealClip=null;
+        var old=revealClip;revealClip=null;if(!preserveCache)ReleasePane();
         Clip=null;
         old.BeginAnimation(RectangleGeometry.RectProperty,null);
     }
@@ -59,7 +70,7 @@ partial class GroupView {
         if(open==expanded)return;
         bool reverse=InTransition;
         double start=VisiblePaneHeight;
-        StopRoll();
+        StopRoll(reverse);
         // During a reversal the expanded geometry is still in place. Preserve
         // the current edge and bitmap instead of rebuilding the entire pane.
         if(open&&!reverse)Expand(true);
@@ -70,21 +81,26 @@ partial class GroupView {
         double end=open?Height:Box.HeaderHeight;
         start=Math.Max(Box.HeaderHeight,Math.Min(Height,start));
         double travel=Math.Abs(end-start);
-        if(travel<.1){if(!open)Expand(false);else if(refitPending)RefreshFit();return;}
+        Journal.Count(open?"Roll.Open":"Roll.Close");
+        if(travel<.1){ReleasePane();if(!open)Expand(false);else if(refitPending)RefreshFit();return;}
         CachePane();
         var clip=new RectangleGeometry(Slice(start));
-        revealClip=clip;Clip=clip;
+        revealClip=clip;Clip=clip;rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         // Let the compositor pace the animation, without a fixed-rate timer.
         double ms=reverse?RollDuration(travel,Height-Box.HeaderHeight):RollMs;
+        Journal.Rate("roll."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+(reverse?"（中途反转）":"")+" 高度 "+
+            start.ToString("0")+"→"+end.ToString("0")+" 宽 "+Width.ToString("0")+(opensAbove?" 向上":"")+" "+ms.ToString("0")+"ms 位图缓存="+(CacheMode!=null));
         var animation=new RectAnimation(Slice(start),Slice(end),TimeSpan.FromMilliseconds(ms)){
             EasingFunction=rollEase
         };
         animation.Completed+=delegate{
             if(revealClip!=clip)return;
+            double took=RollSeconds;
+            Journal.Rate("roll.done."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+"动画完成，实际 "+(took*1000).ToString("0")+"ms");
+            if(took>ms/1000+1)Journal.RateWarn("roll.slow."+b.Id,10000,"Roll",LogName+" 动画计划 "+ms.ToString("0")+"ms，实际 "+(took*1000).ToString("0")+"ms");
             StopRoll();
             if(!open)Expand(false);
             else{
-                if(!Hover)ReleasePane();
                 if(refitPending)RefreshFit();
             }
         };

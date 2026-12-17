@@ -87,7 +87,10 @@ partial class GroupView {
         string label=!app.S.ShowExt&&!entry.Dir?Path.GetFileNameWithoutExtension(entry.Title):entry.Title;
         var text=UI.Text(label,12,color);
         var tile=new Border{CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Tag=entry,Cursor=Cursors.Hand,
-            Padding=new Thickness(3,5,3,3),Height=b.List?size+12:size+48,ToolTip=UI.Stack(UI.Text(entry.Name,13,UI.Ink,true),UI.Para(entry.Path),UI.Text(entry.Modified.ToString("yyyy-MM-dd   HH:mm"),11,UI.Muted))};
+            Padding=new Thickness(3,5,3,3),Height=b.List?size+12:size+48,ToolTip=entry.Name};
+        tile.ToolTipOpening+=delegate{
+            if(tile.ToolTip is string)tile.ToolTip=UI.Stack(UI.Text(entry.Name,13,UI.Ink,true),UI.Para(entry.Path),UI.Text(entry.Modified.ToString("yyyy-MM-dd   HH:mm"),11,UI.Muted));
+        };
         tile.Focusable=true;KeyboardNavigation.SetIsTabStop(tile,false);
         if(b.List){tile.Child=UI.Dock(slot.Margin(5,0,10),text);}
         else{

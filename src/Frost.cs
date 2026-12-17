@@ -60,6 +60,7 @@ static partial class Frost {
             }
         }
         var result=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
+        Journal.Count("Frost.Surface");
         result.Render(v);result.Freeze();return result;
     }
     // Three horizontal/vertical box passes approximate a Gaussian. Sliding
@@ -102,6 +103,7 @@ static partial class Frost {
         var key=Tuple.Create(screen,radius);
         BitmapSource v;
         if(!cache.TryGetValue(key,out v)){
+            Journal.Count("Frost.Blur");
             v=Blur(input,radius);
             if(cache.Count>=6)cache.Remove(cache.Keys.First());
             cache[key]=v;
@@ -174,6 +176,7 @@ static partial class Frost {
         }
     }
     static DrawingBrush BuildPane(Box box,Rect rect,Rect screen,out ImageBrush crop){
+        Journal.Count("Frost.BuildPane");
         crop=ForScreen(screen)==null?null:Crop(Blurred(screen,box.Blur),screen,rect);
         var local=new Rect(0,0,rect.Width,rect.Height);
         double opacity=box.Opacity/100;

@@ -40,9 +40,14 @@ static partial class Frost {
     static Color desktop=Colors.Black;
     static int revision;
     static void Invalidate(){
+        Journal.Count("Frost.Invalidate");
         revision++;cache.Clear();surfaces.Clear();
     }
+    internal static string CacheSummary{
+        get{return "显示器壁纸 "+monitors.Count+" 采样 "+surfaces.Count+" 模糊 "+cache.Count+" 版本 "+revision;}
+    }
     public static void Reset(){
+        Journal.Rate("frost.reset",2000,"Frost","重置壁纸与毛玻璃缓存");
         next=DateTime.MinValue;monitors.Clear();Invalidate();
 #if VERIFY
         fixture=null;
@@ -89,6 +94,7 @@ static partial class Frost {
         return paths;
     }
     static Picture ReadPicture(string path,string stamp){
+        Journal.Info("Frost","读取壁纸 "+path);
         using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
             var frame=BitmapDecoder.Create(file,BitmapCreateOptions.DelayCreation|BitmapCreateOptions.IgnoreColorProfile,
                 BitmapCacheOption.None).Frames[0];

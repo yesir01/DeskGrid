@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.3.0";
+    internal const string ReleaseVersion="2.3.2";
     internal static bool Test,Login;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -52,6 +52,10 @@ static class Program {
             bool first;
             using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid."+(Test?Guid.NewGuid().ToString():"Show.v1"),out first)){
                 if(!first){if(SignalSettings(Login))signal.Set();return 0;}
+                // Avoid driver allocations for the always-on transparent desktop.
+                if(!File.Exists(Path.Combine(Store.Home,"hardware.txt")))
+                    System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
+                try{StartJournal();}catch{} // Diagnostics are optional even during startup.
                 if(!Test){
                     owner=true;
                     PrepareStartup();
@@ -63,8 +67,9 @@ static class Program {
 #endif
                 h=new Hub();
                 UI.Theme();
-                app.SessionEnding+=delegate{h.EndSession();};
-                app.Exit+=delegate{h.Cleanup();};
+                Journal.Snapshot=h.DiagnosticState;
+                app.SessionEnding+=delegate(object o,SessionEndingCancelEventArgs e){Journal.Info("App","系统会话结束："+e.ReasonSessionEnding);h.EndSession();};
+                app.Exit+=delegate(object o,ExitEventArgs e){h.Cleanup();Journal.Stop("程序退出，代码 "+e.ApplicationExitCode);};
                 DateTime lastRecovery=DateTime.MinValue;
                 app.DispatcherUnhandledException+=delegate(object obj,DispatcherUnhandledExceptionEventArgs e){
                     Log(e.Exception);e.Handled=true;
@@ -73,6 +78,7 @@ static class Program {
                         (com!=null&&(com.ErrorCode==unchecked((int)0x88980003)||com.ErrorCode==unchecked((int)0x8007000E)));
                     if(lowMem&&h!=null&&!h.Closing&&(DateTime.UtcNow-lastRecovery).TotalSeconds>60){
                         lastRecovery=DateTime.UtcNow;
+                        Journal.Warn("App","内存或渲染资源不足，切换为软件渲染并释放缓存");
                         try{
                             System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
                             Material.Reset();h.Icons.ClearCache();Hub.CompactMemory();
@@ -80,6 +86,7 @@ static class Program {
                             return;
                         }catch(Exception recEx){Log(recEx);}
                     }
+                    Journal.Error("App","未处理的界面异常，桌面分区已暂停");
                     if(h!=null)h.Running=false;
                     Win.NativeIcons(false);
                     if(h!=null&&h.Desk!=null)h.Desk.Hide();
@@ -90,7 +97,10 @@ static class Program {
             }
         }catch(Exception ex){
             Log(ex);if(owner){LoginFrame.Close();Win.NativeIcons(false);}if(!Test)UI.Error("启动失败\n"+ex.Message);return 1;
-        }finally{if(owner){LoginFrame.Close();Win.NativeIcons(false);}}
+        }finally{
+            if(owner){LoginFrame.Close();Win.NativeIcons(false);}
+            Journal.Stop(Test?"验证结束":"主程序结束");
+        }
     }
     static void PrepareStartup(){
         // The CLR records a list of methods, not desktop content. On later
@@ -102,6 +112,39 @@ static class Program {
     }
     public static void Log(Exception ex){
         try{File.AppendAllText(Path.Combine(Store.Home,"error.log"),DateTime.Now+" "+ex+Environment.NewLine,Encoding.UTF8);}catch{}
+        Journal.Error("Exception",ex);
+    }
+    static void StartJournal(){
+        Journal.Start(System.Windows.Threading.Dispatcher.CurrentDispatcher,!Test);
+        AppDomain.CurrentDomain.UnhandledException+=delegate(object o,UnhandledExceptionEventArgs e){
+            try{Journal.Fatal("Crash",(e.IsTerminating?"进程即将终止：":"未处理异常：")+Journal.DescribeException(e.ExceptionObject));}catch{}
+        };
+        TaskScheduler.UnobservedTaskException+=delegate(object o,UnobservedTaskExceptionEventArgs e){
+            try{Journal.Warn("Task","未观察的后台任务异常："+Journal.DescribeException(e.Exception.GetBaseException()));}catch{}
+        };
+        try{
+            using(var p=Process.GetCurrentProcess())
+                Journal.Info("App","桌格 DeskGrid "+ReleaseVersion+" 启动  PID "+p.Id+"  参数 ["+string.Join(" ",Environment.GetCommandLineArgs().Skip(1))+"]  "+
+                    Environment.OSVersion.VersionString+"  CLR "+Environment.Version+"  64位="+Environment.Is64BitProcess+"  数据目录 "+Store.Home);
+            Journal.Info("Display","DPI 缩放 "+Win.Scale+"  渲染级别 Tier "+(System.Windows.Media.RenderCapability.Tier>>16)+
+                "  渲染模式 "+System.Windows.Media.RenderOptions.ProcessRenderMode+"  屏幕 "+
+                string.Join("; ",Forms.Screen.AllScreens.Select(s=>s.DeviceName+(s.Primary?"*":"")+" "+s.Bounds.Width+"x"+s.Bounds.Height+"@"+s.Bounds.X+","+s.Bounds.Y+" 工作区 "+s.WorkingArea.Width+"x"+s.WorkingArea.Height)));
+        }catch(Exception ex){Journal.Warn("App","启动信息读取失败："+ex.Message);}
+        if(!Test)Task.Run(delegate{
+            try{
+                const string adapters=@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+                using(var root=Registry.LocalMachine.OpenSubKey(adapters))
+                    if(root!=null)foreach(string name in root.GetSubKeyNames()){
+                        if(name.Length!=4||!name.All(char.IsDigit))continue;
+                        try{
+                            using(var key=root.OpenSubKey(name)){
+                                var desc=key==null?null:key.GetValue("DriverDesc") as string;
+                                if(!string.IsNullOrEmpty(desc))Journal.Info("Display","显卡 "+desc+"  驱动 "+key.GetValue("DriverVersion"));
+                            }
+                        }catch(System.Security.SecurityException){}catch(UnauthorizedAccessException){}
+                    }
+            }catch(Exception ex){Journal.Warn("Display","显卡信息读取失败："+ex.Message);}
+        });
     }
 }
 partial class Hub {
@@ -141,6 +184,7 @@ partial class Hub {
         Cleanup();
     }
     internal static void CompactMemory(){
+        Journal.Info("Memory","整理托管内存（LOH 压缩 + 完整 GC），当前托管堆 "+(GC.GetTotalMemory(false)>>20)+"MB");
         try{
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2,GCCollectionMode.Optimized,false);
@@ -198,6 +242,9 @@ partial class Hub {
     }
     void ApplyDesktop(){
         if(Closing||S==null)return;
+        try{
+            Journal.Info("App","启用桌面分区："+S.Groups.Count+" 个分组（悬停 "+S.Groups.Count(g=>g.Hover||S.AllHover)+"，毛玻璃 "+S.Groups.Count(g=>g.Glass)+"），收起延迟 "+S.HoverCloseMs+"ms");
+        }catch{}
         Running=true;Desk.Hidden=false;
         retryUntil=DateTime.UtcNow.AddSeconds(12);
         Desk.Position();Desk.Render();
@@ -216,10 +263,12 @@ partial class Hub {
         if(!ReadingInitial&&autoKnown&&Desk.DisplayReady)Win.NativeIcons(true,DirectEnabled);
     }
     public void Pause(){
+        Journal.Info("App","暂停桌面分区");
         Running=false;LoginFrame.Close();Win.NativeIcons(false);Desk.Peek(false);Desk.Hide();Hotkeys();
         if(Settings!=null)Settings.Rebuild();
     }
     public void SessionSwitched(object sender,SessionSwitchEventArgs args){
+        Journal.Info("Session","会话切换："+args.Reason);
         if(Closing)return;
         if(args.Reason==SessionSwitchReason.SessionLock){
             SessionLocked=true;
@@ -236,6 +285,9 @@ partial class Hub {
         }
     }
     public void ScreenChanged(object sender,EventArgs args){
+        try{
+            Journal.Info("Display","系统通知显示设置变化："+string.Join("; ",Forms.Screen.AllScreens.Select(s=>s.DeviceName+" "+s.Bounds.Width+"x"+s.Bounds.Height+"@"+s.Bounds.X+","+s.Bounds.Y)));
+        }catch(Exception ex){Journal.Error("Display",ex);}
         UI.Later(delegate{if(!Closing)Desk.SchedulePosition();});
     }
     void Tick(){
@@ -279,6 +331,7 @@ partial class Hub {
         // Bulk changes (including a restored layout) already request a scan.
         // Never probe a whole imported set of local drives on the dispatcher.
         Save();Bind(!rescan&&!ReadingInitial);
+        Journal.Count("Hub.Changed");
         if(Running)Desk.Render();
         if(Settings!=null)Settings.Rebuild();
         if(rescan){Watch();refresh.Again();}
@@ -355,6 +408,7 @@ partial class Hub {
     }
     public void Scan(){
         refresh.Stop();if(Closing)return;
+        Journal.Count("Hub.Scan");
         if(busy){rerun=true;return;}
         ObserveScan(ReadFiles());
     }
@@ -456,8 +510,30 @@ partial class Hub {
             TrayCommand(menu,S.Private?"关闭隐私模式":"开启隐私模式",Privacy,5);
         }
         menu.Items.Add(new Forms.ToolStripSeparator());
+        TrayCommand(menu,"打开日志文件夹",OpenLogs);
         TrayCommand(menu,Running?"暂停分区":"启用桌面分区",delegate{if(Running)Pause();else Enable();});
         TrayCommand(menu,"退出桌格",Quit);
+    }
+    internal void OpenLogs(){
+        try{
+            Directory.CreateDirectory(Journal.Folder);
+            string current=Journal.CurrentFile;
+            if(File.Exists(current))
+                Process.Start("explorer.exe","/select,\""+current+"\"");
+            else Process.Start("explorer.exe","\""+Journal.Folder+"\"");
+        }catch(Exception ex){Program.Log(ex);UI.Error("无法打开日志文件夹\n"+ex.Message);}
+    }
+    // Called by the journal heartbeat on the dispatcher. Read-only.
+    internal string DiagnosticState(){
+        var sb=new StringBuilder();
+        sb.Append("运行=").Append(Running).Append(" 锁屏=").Append(SessionLocked).Append(" 状态=").Append(Status==""?"正常":Status)
+          .Append(" 渲染模式=").Append(System.Windows.Media.RenderOptions.ProcessRenderMode)
+          .Append(" 图标缓存=").Append(Icons.CachedCount).Append(" 待取图标=").Append(Icons.PendingCount)
+          .Append(" 监视目录=").Append(Watches.Count).Append(" 桌面文件=").Append(Files.Count)
+          .Append(" 窗口=").Append(Application.Current==null?0:Application.Current.Windows.Count)
+          .Append(" 壁纸缓存=").Append(Frost.CacheSummary);
+        if(Desk!=null)sb.Append(" | ").Append(Desk.DiagnosticState());
+        return sb.ToString();
     }
     public void Hotkeys(){
         if(messages==null)return;Conflicts="";
@@ -482,7 +558,7 @@ partial class Hub {
         }
         return IntPtr.Zero;
     }
-    public void Quit(){if(Copies>0){UI.Error("正在处理文件，请在操作完成后退出。");return;}Cleanup();Application.Current.Shutdown();}
+    public void Quit(){if(Copies>0){UI.Error("正在处理文件，请在操作完成后退出。");return;}Journal.Info("App","用户退出");Cleanup();Application.Current.Shutdown();}
     public void Cleanup(){
         if(Closing)return;Closing=true;tick.Stop();refresh.Stop();Icons.Stop();
         LoginFrame.Close();

@@ -11,7 +11,7 @@ static partial class Verification {
         using(var tray=new Forms.ContextMenuStrip{ShowImageMargin=false}){
             h.FillTray(tray);
             var labels=tray.Items.OfType<Forms.ToolStripMenuItem>().Select(x=>x.Text).ToArray();
-            Check(labels.SequenceEqual(new[]{"打开桌格设置","快速查看","查找项目","隐藏分组","开启隐私模式","暂停分区","退出桌格"}),"tray contains only seven global actions");
+            Check(labels.SequenceEqual(new[]{"打开桌格设置","快速查看","查找项目","隐藏分组","开启隐私模式","打开日志文件夹","暂停分区","退出桌格"}),"tray includes diagnostics among the eight global actions");
             tray.Size=tray.GetPreferredSize(System.Drawing.Size.Empty);
             tray.PerformLayout();
             using(var preview=new System.Drawing.Bitmap(tray.Width,tray.Height)){
@@ -24,7 +24,7 @@ static partial class Verification {
                 tray.Items.OfType<Forms.ToolStripMenuItem>().Any(i=>i.Text=="关闭隐私模式"),"tray actions reflect hidden groups, privacy and disabled shortcuts");
             h.Desk.Hidden=false;h.S.Private=false;h.S.Hotkeys=hot;
             h.Running=false;h.FillTray(tray);
-            Check(tray.Items.OfType<Forms.ToolStripMenuItem>().Select(i=>i.Text).SequenceEqual(new[]{"打开桌格设置","启用桌面分区","退出桌格"}),"paused tray has only three actions");
+            Check(tray.Items.OfType<Forms.ToolStripMenuItem>().Select(i=>i.Text).SequenceEqual(new[]{"打开桌格设置","打开日志文件夹","启用桌面分区","退出桌格"}),"paused tray keeps access to diagnostics");
             h.Running=true;
         }
         var menu=h.Desk.BuildDesktopMenu(new System.Windows.Point());

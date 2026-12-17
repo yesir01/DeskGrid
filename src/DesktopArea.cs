@@ -109,7 +109,9 @@ sealed class DesktopArea {
         if(h==IntPtr.Zero||Win.IsIconic(h))return;
         Edges actual;
         if(!GetWindowRect(h,out actual))return;
+        Journal.Count("Area.Apply");
         if(actual.Rect!=Extent){
+            Journal.Rate("area.move",5000,"Board","窗口位置 "+actual.Rect+" 与桌面区域 "+Extent+" 不一致，重新放置");
             Win.SetWindowPos(h,IntPtr.Zero,Extent.Left,Extent.Top,Extent.Width,Extent.Height,0x0014);
             if(!GetWindowRect(h,out actual))return;
         }

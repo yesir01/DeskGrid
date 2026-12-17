@@ -25,13 +25,14 @@ static partial class Verification {
         Action exit=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
         enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==300,"hover starts 300 ms opening transition");
         var originalCache=v.CacheMode;
-        Check(originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>3000000||
+        Check(originalCache is System.Windows.Media.BitmapCache||System.Windows.Media.RenderOptions.ProcessRenderMode==System.Windows.Interop.RenderMode.SoftwareOnly||v.Width*v.Height*Win.Scale*Win.Scale>1000000||
             Math.Max(v.Width,v.Height)*Win.Scale>4096,"bounded hover bitmap cache during animation");
         Drain(115);
         Check(v.VisiblePaneHeight>Box.HeaderHeight&&v.VisiblePaneHeight<v.Height,"opening reveals a partial frame while keeping content at full size");
         Drain(260);
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.Height>Box.HeaderHeight,"opening completes at full height");
-        exit();Check(!v.HoverOpen&&v.InTransition,"zero delay starts closing transition before MouseLeave returns");
+        Check(v.CacheMode==null,"idle open pane has no bitmap");
+        exit();originalCache=v.CacheMode;Check(!v.HoverOpen&&v.InTransition,"zero delay starts closing transition before MouseLeave returns");
         Drain(125);
         double middle=v.VisiblePaneHeight;
         Check(middle>Box.HeaderHeight&&middle<v.Height,"closing reveals an intermediate frame");
@@ -45,6 +46,10 @@ static partial class Verification {
         Check(!v.InTransition&&v.Height==Box.HeaderHeight,"closing completes on the original title bar");
         Check(v.Clip==null&&v.Height==Box.HeaderHeight,"completed animation leaves no clip or hidden hit area");
         Check(v.CacheMode==null,"completed close releases the animated pane bitmap");
+        enter();
+        Check(!v.FinishStalledRoll(1)&&v.FinishStalledRoll(3)&&v.HoverOpen&&v.Clip==null&&v.CacheMode==null,"stalled opening settles without clipping");
+        exit();
+        Check(v.FinishStalledRoll(3)&&!v.HoverOpen&&v.Height==Box.HeaderHeight&&v.CacheMode==null,"stalled closing releases surface");
         enter();Drain(370);
         var chevron=Descend<Button>(v).First(k=>Convert.ToString(k.ToolTip)=="展开或收起");
         Click(chevron);Drain(380);

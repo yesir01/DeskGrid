@@ -85,6 +85,7 @@ partial class GroupView:Border {
     // A directory rescan can return identical items. Invalidate icon requests
     // only when the actual tiles change, or when this view leaves the board.
     internal void Retire(){
+        Journal.Count("GroupView.Retire");
         EndBand(false);StopRoll();ReleasePane();CancelHoverClose();version++;iconVersion++;
         if(delay!=null)delay.Stop();
     }
@@ -119,6 +120,7 @@ partial class GroupView:Border {
     DispatcherTimer leave,delay;
     public GroupView(Board d,Box box){
         board=d;app=d.App;b=box;tab=b.Tab;
+        Journal.Count("GroupView.New");
         signature=Snapshot();displayedQuery=Query;
         headers=b.Tabs.Select(t=>Tuple.Create(t,t.Id,t.Name,t.Color)).ToArray();
         Width=b.W;Height=Folded?Box.HeaderHeight:b.H;
@@ -162,12 +164,18 @@ partial class GroupView:Border {
         AllowDrop=true;DragOver+=Over;Drop+=Dropped;
         IsKeyboardFocusWithinChanged+=delegate{UpdateHeader();};
         IsMouseCaptureWithinChanged+=delegate{UpdateHeader();};
-        MouseEnter+=delegate{manualClose=false;RequestHover();UpdateHeader();};
+        MouseEnter+=delegate{
+            Journal.Rate("hover.enter."+b.Id,1000,"Hover",LogName+" 鼠标进入（悬停="+Hover+" 已展开="+expanded+" 动画中="+InTransition+"）");
+            manualClose=false;RequestHover();UpdateHeader();
+        };
         // A capture or a view rebuild can swallow the first MouseEnter.
         PreviewMouseMove+=delegate(object sender,MouseEventArgs e){
             if(Hover&&!expanded&&e.LeftButton==MouseButtonState.Released&&e.RightButton==MouseButtonState.Released)RequestHover();
         };
-        MouseLeave+=delegate{manualClose=false;ScheduleHoverClose();UpdateHeader();};
+        MouseLeave+=delegate{
+            Journal.Rate("hover.leave."+b.Id,1000,"Hover",LogName+" 鼠标离开（已展开="+expanded+" 动画中="+InTransition+" 捕获="+IsMouseCaptureWithin+"）");
+            manualClose=false;ScheduleHoverClose();UpdateHeader();
+        };
         LostMouseCapture+=delegate{ResumeHoverClose();};
         Unloaded+=delegate{if(board.Sizing==this)CancelResize();CancelHoverClose();StopRoll();ReleasePane();Retire();};
         Refresh();
@@ -187,6 +195,7 @@ partial class GroupView:Border {
         return results;
     }
     void Expand(bool on){
+        Journal.Count(on?"Expand.On":"Expand.Off");
         StopRoll();
         if(!on)ReleasePane();
         expanded=on;Height=Folded?Box.HeaderHeight:b.H;
@@ -220,6 +229,24 @@ partial class GroupView:Border {
         return header;
     }
     bool CanMove{get{return !b.Locked&&!app.S.Lock;}}
+    string LogName{get{
+        string id=b.Id??"?";
+        return "分组#"+(id.Length>6?id.Substring(0,6):id);
+    }}
+    internal string DiagnosticState(){
+        var sb=new System.Text.StringBuilder(LogName);
+        sb.Append(" 悬停=").Append(Hover).Append(" 展开=").Append(expanded).Append(" 折叠=").Append(Folded);
+        if(InTransition)sb.Append(" 动画中 ").Append(RollSeconds.ToString("0.0")).Append("s");
+        sb.Append(" 尺寸 ").Append(Width.ToString("0")).Append('x').Append(Height.ToString("0"))
+          .Append(" 实际 ").Append(ActualWidth.ToString("0")).Append('x').Append(ActualHeight.ToString("0"))
+          .Append(" 位置 ").Append(b.X.ToString("0")).Append(',').Append(ScreenTop.ToString("0"))
+          .Append(" Z=").Append(Panel.GetZIndex(this)).Append(opensAbove?" 向上展开":"")
+          .Append(" 位图缓存=").Append(CacheMode!=null).Append(" 裁剪=").Append(Clip!=null)
+          .Append(" 鼠标在内=").Append(IsMouseOver).Append(" 手动收起=").Append(manualClose).Append(" 菜单=").Append(blocked)
+          .Append(" 等待收起=").Append(leave!=null&&leave.IsEnabled).Append(" 已加载=").Append(IsLoaded)
+          .Append(" 项目 ").Append(drawn).Append('/').Append(shown.Count).Append(" 毛玻璃=").Append(b.Glass);
+        return sb.ToString();
+    }
     void WireMove(Border header){
         header.Cursor=CanMove?Cursors.SizeAll:Cursors.Arrow;
         Point start=new Point();
@@ -394,7 +421,7 @@ partial class GroupView:Border {
         More();RefreshFit();if(offset>0)scroll.ScrollToVerticalOffset(offset);
     }
     void More(){
-        int end=Math.Min(shown.Count,drawn+130);
+        int end=Math.Min(shown.Count,drawn+Math.Min(130,Math.Max(24,TileColumns*8)));
         while(drawn<end){var e=shown[drawn++];var tile=Tile(e);tiles[e.Path]=tile;wrap.Children.Add(tile);}
         UpdateTiles();
     }

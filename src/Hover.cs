@@ -10,11 +10,20 @@ namespace DeskGrid {
 partial class GroupView {
     bool deferredClose,manualClose;
     void RequestHover(){
-        if(!Hover||manualClose||blocked||board.DraggingGroups||board.Sizing!=null||head==null)return;
+        if(!Hover||head==null)return;
+        if(manualClose||blocked||board.DraggingGroups||board.Sizing!=null){
+            Journal.Rate("hover.skip."+b.Id,3000,"Hover",LogName+" 暂不展开："+(manualClose?"本次已手动收起 ":"")+
+                (blocked?"菜单打开中 ":"")+(board.DraggingGroups?"正在拖动分组 ":"")+(board.Sizing!=null?"正在调整尺寸":""));
+            return;
+        }
         CancelHoverClose();
-        if(!expanded)Roll(true);
+        if(!expanded){
+            Journal.Debug("Hover",LogName+" 请求展开");
+            Roll(true);
+        }
     }
     internal void RecoverHover(){
+        FinishStalledRoll(RollSeconds);
         if(!Hover||head==null||blocked||board.Moving||IsMouseCaptureWithin)return;
         if(IsMouseOver&&!expanded)RequestHover();
         else if(!IsMouseOver&&expanded&&(leave==null||!leave.IsEnabled))ScheduleHoverClose();
@@ -30,6 +39,7 @@ partial class GroupView {
         return !deferredClose;
     }
     void CloseHover(){
+        Journal.Debug("Hover",LogName+" 鼠标已移开，收起");
         if(IsKeyboardFocusWithin)board.Focus();
         Roll(false);
     }

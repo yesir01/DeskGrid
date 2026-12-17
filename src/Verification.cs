@@ -63,6 +63,7 @@ static partial class Verification {
         string data=Path.Combine(Root,"Desktop"),pub=Path.Combine(Root,"Public"),portal=Path.Combine(Root,"Portal");
         var work=Win.Work;
         report.Add(DateTime.Now.ToString("s")+"   DeskGrid "+Updates.VersionText+"   "+work+"   DPI "+Win.Scale*96);
+        JournalChecks();
         string[] names={"周报.txt","账单.xlsx","设计提案.docx","新项目.pdf","说明.md","学习笔记.txt","会议记录.txt","参考资料.pdf","数据.csv","收藏.zip","照片.jpg","海报.png","片段.mp4","素材.7z","任务计划.sql","备份.zip","项目一.py","归档.rar"};
         AddFiles(data,names);AddFiles(pub,new[]{"周报.txt","共享清单.csv"});
         AddFiles(portal,new[]{"报价单.xlsx","任务.md","图纸.pdf","项目记录.txt"});
@@ -112,6 +113,7 @@ static partial class Verification {
         var points=TaskbarPoints();
         Board desk=h.Desk;desk.Render();desk.Opacity=0;desk.Show();desk.Lower();Drain(400);
         Check(desk.Layer.Children.Count==5&&desk.IsVisible,"desktop window and five groups initialized");
+        JournalStateChecks(h);
         IntPtr top=Win.IconList();if(top!=IntPtr.Zero)top=Win.GetParent(Win.GetParent(top));
         int ours=ZRank(desk.Handle),desktop=ZRank(top);
         report.Add("Z-order   board "+ours+"   shell "+desktop+"   "+Win.Class(top));
@@ -206,7 +208,8 @@ static partial class Verification {
         Check(conflict,"copy refuses to overwrite existing file");
         var mix=Material.Blend(Colors.Black,Colors.White,.4);
         Check(mix.R==102&&Material.Background(new Box{Wallpaper=true,Glass=false}) is LinearGradientBrush,"wallpaper tone blending and fallback brush");
-        report.Add("ALL PASSED    "+report.Count(x=>x.StartsWith("PASS"))+" checks");
+        JournalFileChecks();
+        report.Add("ALL PASSED ("+report.Count(x=>x.StartsWith("PASS"))+" checks)");
         File.WriteAllLines(Path.Combine(Root,"checks.txt"),report);
         return 0;
     }

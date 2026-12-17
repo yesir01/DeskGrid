@@ -193,7 +193,7 @@ static partial class Win {
 
 }
 sealed partial class IconBank {
-    const int Limit=256,Trim=64;
+    const int Limit=128,Trim=32;
     sealed class Cached {
         internal string Key;
         internal BitmapSource Icon;
@@ -218,17 +218,34 @@ sealed partial class IconBank {
     readonly BlockingCollection<Job> jobs=new BlockingCollection<Job>();
     readonly Func<Entry,double,BitmapSource> extract=Win.IconFor;
     internal bool Loading{get{return wait.Count>0;}}
+    internal int CachedCount{get{return cache.Count;}}
+    internal int PendingCount{get{return wait.Count;}}
     public IconBank(){
         Thread worker=new Thread(Loop){IsBackground=true,Name="Shell icons"};
         worker.SetApartmentState(ApartmentState.STA);worker.Start();
     }
     internal void Stop(){jobs.CompleteAdding();wait.Clear();ClearCache();}
     internal void ClearCache(){cache.Clear();recency.Clear();}
+    // Copy the scaled pixels so a cached icon cannot retain its 256px shell bitmap.
+    internal static BitmapSource CompactIcon(BitmapSource icon){
+        if(icon==null||icon.PixelWidth<=128)return icon;
+        try{
+            double scale=128.0/icon.PixelWidth;
+            var small=new TransformedBitmap(icon,new ScaleTransform(scale,scale));
+            var pixels=new FormatConvertedBitmap(small,PixelFormats.Pbgra32,null,0);
+            int stride=pixels.PixelWidth*4;
+            var data=new byte[stride*pixels.PixelHeight];
+            pixels.CopyPixels(data,stride,0);
+            var result=BitmapSource.Create(pixels.PixelWidth,pixels.PixelHeight,96,96,PixelFormats.Pbgra32,null,data,stride);
+            result.Freeze();return result;
+        }catch(Exception){return icon;}
+    }
     void Loop(){
         foreach(Job job in jobs.GetConsumingEnumerable()){
             if(jobs.IsAddingCompleted)break;
             bool skip=job.Clients.All(c=>c.Stale);
-            var icon=skip?null:extract(job.File,job.Size);
+            var icon=skip?null:CompactIcon(extract(job.File,job.Size));
+            if(!skip)Journal.Count("Icon.Extract");
             var app=Application.Current;if(app==null||app.Dispatcher.HasShutdownStarted)break;
             app.Dispatcher.BeginInvoke(new Action(delegate{Deliver(job,icon,skip);}));
         }
