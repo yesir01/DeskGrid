@@ -31,9 +31,12 @@ static class Material {
         Rect work;
         var img=Frost.SampleFor(box,out work);
         double y=top??box.Y;
-        Color start=Blend(baseColor,At(img,box.X,y,work),.42);
-        Color end=Blend(baseColor,At(img,box.X+box.W,y+(actualHeight>0?actualHeight:box.H),work),.26);
-        var brush=new LinearGradientBrush(start,end,32){Opacity=box.Opacity/100};brush.Freeze();return brush;
+        double sampleY=box.Hover?box.Y:y;
+        Color start=Blend(baseColor,At(img,box.X,sampleY,work),.42);
+        Color end=Blend(baseColor,At(img,box.X+box.W,sampleY+(!box.Hover&&actualHeight>0?actualHeight:box.H),work),.26);
+        var brush=new LinearGradientBrush(start,end,32){Opacity=box.Opacity/100};
+        if(box.Hover&&actualHeight>0)brush.RelativeTransform=Frost.LightAnchor(box,new Rect(box.X,y,box.W,actualHeight));
+        brush.Freeze();return brush;
     }
 }
 }

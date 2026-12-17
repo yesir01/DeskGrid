@@ -63,7 +63,30 @@ sealed class PaneCompositor : IDisposable {
     public void Dispose(){
         idle.Stop();
         if(active!=0)return;
+        if(batch!=null){batch.Abort();batch=null;}
+        starting.Clear();
         Forget(owner);Drop(ref root);Drop(ref target);Drop(ref device);Drop(ref context);
+    }
+    // WPF can spend a whole frame building the next pane. Publish all
+    // changes from one input turn together, after the live layer is hidden.
+    readonly System.Collections.Generic.Dictionary<IntPtr,GroupView> starting=new System.Collections.Generic.Dictionary<IntPtr,GroupView>();
+    DispatcherOperation batch;
+    void ScheduleCommit(){
+        if(batch!=null)return;
+        batch=Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(delegate{
+            batch=null;
+            GroupView.CompleteLiveFrame();
+            try{Commit();}
+            catch(Exception ex){
+                Journal.Error("DComp.Commit",ex);
+                var failed=new System.Collections.Generic.List<GroupView>(starting.Values);
+                starting.Clear();
+                foreach(var view in failed)view.NativeFailed();
+                return;
+            }
+            foreach(var pair in starting)pair.Value.NativeStarted(pair.Key);
+            starting.Clear();
+        }));
     }
     void Commit(){Ok(Method<Call>(device,3)(device));}
     void Paint(IntPtr surface,GroupView view,int w,int h){
@@ -128,16 +151,20 @@ sealed class PaneCompositor : IDisposable {
             Ok(Method<End>(animation,8)(animation,seconds,end));
             Set(clip,above?5:9,animation);Set(visual,13,clip);
             Ok(Method<Add>(root,16)(root,visual,1,IntPtr.Zero));attached=true;
-            Commit();active++;
+            ScheduleCommit();starting[visual]=view;active++;
             return visual;
         }catch{
             if(attached)Method<Link>(root,17)(root,visual);
             Drop(ref visual);if(active==0)Dispose();throw;
         }finally{Drop(ref surface);Drop(ref clip);Drop(ref animation);}
     }
-    internal void Remove(ref IntPtr visual){
+    internal void Remove(ref IntPtr visual,bool defer=false){
         if(visual==IntPtr.Zero)return;
-        try{Set(root,17,visual);Commit();}
+        starting.Remove(visual);
+        try{
+            Set(root,17,visual);
+            if(defer)ScheduleCommit();else if(batch==null)Commit();
+        }
         catch(Exception ex){Journal.Error("DComp",ex);}
         finally{Drop(ref visual);if(--active==0)idle.Start();}
     }

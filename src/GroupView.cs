@@ -72,6 +72,9 @@ partial class GroupView:Border {
         dots.Margin=opensAbove?new Thickness(0,5,5,0):new Thickness(0,0,5,5);
     }
     TextBlock count;
+    Button refreshButton;
+    readonly List<Border> tabLabels=new List<Border>();
+    bool switchingTab,waitingForFolder;
     TextBox search;
     StackPanel tools;
     ScrollViewer scroll;
@@ -140,7 +143,7 @@ partial class GroupView:Border {
         tools=new StackPanel();
         if(Portal)tools.Children.Add(Nav());
         search=new TextBox{Text=Query,MinHeight=27,FontSize=12,ToolTip="输入名称进行筛选，按 Esc 清空",Padding=new Thickness(8,3,8,3),Visibility=Query==""?Visibility.Collapsed:Visibility.Visible}.Margin(10,4,10,4);
-        search.TextChanged+=delegate{displayedQuery=board.Queries[tab.Id]=search.Text;board.Offsets[tab.Id]=0;
+        search.TextChanged+=delegate{if(switchingTab)return;displayedQuery=board.Queries[tab.Id]=search.Text;board.Offsets[tab.Id]=0;
             if(Portal&&app.S.DeepSearch){version++;if(delay==null)delay=UI.Timer(300,delegate{delay.Stop();Refresh();});delay.Again();}
             else Filter();};
         search.PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(e.Key==Key.Escape){Search(false);e.Handled=true;}};
@@ -148,7 +151,7 @@ partial class GroupView:Border {
         wrap=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(7,6,6,10)};
         scroll=new ScrollViewer{Content=wrap,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,CanContentScroll=false,PanningMode=PanningMode.VerticalOnly};
         scroll.ScrollChanged+=delegate(object o,ScrollChangedEventArgs e){
-            if(scroll.IsLoaded&&scroll.ActualHeight>0){
+            if(!waitingForFolder&&scroll.IsLoaded&&scroll.ActualHeight>0){
                 board.Offsets[tab.Id]=scroll.VerticalOffset;
                 if(scroll.ScrollableHeight-scroll.VerticalOffset<150&&drawn<shown.Count)More();
             }
@@ -211,7 +214,7 @@ partial class GroupView:Border {
         var header=new Border{Height=38,Background=UI.Paint(b.Light?"#FFFFFF":"#050D21",b.Glass?.115:.20),CornerRadius=new CornerRadius(b.Radius,b.Radius,0,0)};
         count=UI.Text("",11,dim);count.Opacity=.86;
         var actions=UI.Row(count.Margin(5,0,4),UI.Icon("\uE721","搜索  Ctrl+F",()=>Search(search.Visibility!=Visibility.Visible),color,26),
-            UI.Icon("\uE72C",Portal?"刷新文件夹":"刷新分组",RefreshGroup,color,26),
+            refreshButton=UI.Icon("\uE72C",Portal?"刷新文件夹":"刷新分组",RefreshGroup,color,26),
             UI.Icon(b.Fold||Hover?"\uE70D":"\uE70E","展开或收起",Fold,color,26),
             UI.Icon("\uE712","分组菜单",Menu,color,27)).Margin(0,0,6);
         actions.Cursor=Cursors.Arrow;
@@ -223,8 +226,9 @@ partial class GroupView:Border {
             var mark=new Border{Width=4,Height=13,CornerRadius=new CornerRadius(2),Background=UI.Paint(t.Color!=""?t.Color:(b.Light?"#5059C9":"#BBD4FF"))}.Margin(0,0,7);
             var label=new Border{Child=UI.Row(mark,title),Background=active&&b.Tabs.Count>1?UI.Paint("#FFFFFF",.16):Brushes.Transparent,CornerRadius=new CornerRadius(6),
                 Padding=new Thickness(9,5,9,5),Tag=t,ToolTip=t.Name,Cursor=active?(CanMove?Cursors.SizeAll:Cursors.Arrow):Cursors.Hand,VerticalAlignment=VerticalAlignment.Center};
-            label.DragEnter+=delegate(object sender,DragEventArgs e){if(!active&&e.Data.GetDataPresent(DataFormats.FileDrop))Select(t);};
-            if(active)label.Loaded+=delegate{label.BringIntoView();};
+            label.DragEnter+=delegate(object sender,DragEventArgs e){if(t!=tab&&e.Data.GetDataPresent(DataFormats.FileDrop))Select(t);};
+            tabLabels.Add(label);
+            if(active)label.Loaded+=delegate{if(t==tab)label.BringIntoView();};
             tabs.Children.Add(label);
         }
         var strip=new ScrollViewer{Content=tabs,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Hidden,HorizontalAlignment=HorizontalAlignment.Stretch};
@@ -344,7 +348,43 @@ partial class GroupView:Border {
         }
         b.Fold=!b.Fold;app.Changed();
     }
-    void Select(Shelf t){b.Selected=b.Tabs.IndexOf(t);app.Changed();}
+    void StyleTab(int index,bool active){
+        var label=tabLabels[index];var text=titleLabels[index];
+        text.Foreground=UI.Paint(active?color:dim);
+        text.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;
+        label.Background=active?UI.Paint("#FFFFFF",.16):Brushes.Transparent;
+        label.Cursor=active?(CanMove?Cursors.SizeAll:Cursors.Arrow):Cursors.Hand;
+        if(active)label.BringIntoView();
+    }
+    internal void Select(Shelf t){
+        int index=b.Tabs.IndexOf(t);
+        if(index<0||t==tab||board.Covered(b)||!IsLoaded)return;
+        if(!Matches(b)){b.Selected=index;app.Changed();return;}
+        // Every shelf already has a bin. Keep the host, header, hover and
+        // focus alive instead of classifying files and rebuilding the board.
+        if(InTransition)Expand(true);
+        if(Hover&&expanded){navigationFloor=Height;navigationAbove=opensAbove;}
+        if(delay!=null)delay.Stop();
+        version++;iconVersion++;surfaceVersion++;
+        if(Portal)tools.Children.RemoveAt(0);
+        StyleTab(b.Selected,false);
+        b.Selected=index;tab=t;
+        StyleTab(index,true);
+        refreshButton.ToolTip=Portal?"刷新文件夹":"刷新分组";
+        if(Portal)tools.Children.Insert(0,Nav());
+        switchingTab=true;
+        try{displayedQuery=search.Text=Query;}
+        finally{switchingTab=false;}
+        search.Visibility=Query==""?Visibility.Collapsed:Visibility.Visible;
+        signature=Snapshot();error="";rendered=false;
+        waitingForFolder=Portal;
+        scroll.ScrollToTop();
+        if(Portal){
+            items=new List<Entry>();Filter();
+        }
+        Refresh();UpdateHeader();app.Save();
+        if(app.Settings!=null)app.Settings.TabChanged();
+    }
     void Search(bool show){
         if(show){search.Visibility=Visibility.Visible;search.Focus();search.SelectAll();}
         else{search.Text="";search.Visibility=Visibility.Collapsed;Focus();}
@@ -420,6 +460,7 @@ partial class GroupView:Border {
             string msg=t.IsFaulted?t.Exception.GetBaseException().Message:"";
             UI.Later(delegate{
                 if(token!=version||app.Closing)return;
+                if(waitingForFolder){waitingForFolder=false;rendered=false;}
                 error=msg;ApplyItems(error==""?t.Result:new List<Entry>());
             });
         });
@@ -432,7 +473,7 @@ partial class GroupView:Border {
         if(wrap.IsKeyboardFocusWithin)Focus();
         EndBand(false);iconVersion++;ClearSelection();UpdateCount();wrap.Children.Clear();tiles.Clear();drawn=0;
         if(shown.Count==0){
-            string empty=!Portal&&app.ReadingInitial?"正在读取桌面…":error!=""?"无法读取目录  ·  "+error:q!=""||tab.Filter!=""?"没有匹配的项目":Portal?"此文件夹为空":"拖入文件或快捷方式";
+            string empty=waitingForFolder?"正在读取目录…":!Portal&&app.ReadingInitial?"正在读取桌面…":error!=""?"无法读取目录  ·  "+error:q!=""||tab.Filter!=""?"没有匹配的项目":Portal?"此文件夹为空":"拖入文件或快捷方式";
             var t=UI.Text(empty,12,dim);t.Width=b.W-26;t.TextAlignment=TextAlignment.Center;t.ToolTip=empty;
             wrap.Children.Add(t.Margin(0,10,0,10));RefreshFit();return;
         }

@@ -133,16 +133,16 @@ static partial class Frost {
     }
     // A solid desktop has no image detail to blur. Keep the desktop itself
     // transparent and draw gentle light diffusion only inside each pane.
-    static void SolidLight(DrawingContext dc,Rect bounds,Box box){
+    static void SolidLight(DrawingContext dc,Rect bounds,Box box,Transform anchor){
         double spread=.42+box.Blur/66.0;
         var haze=new LinearGradientBrush(Color.FromRgb(77,93,120),Color.FromRgb(31,39,58),68);
-        haze.Opacity=.82;dc.DrawRectangle(haze,null,bounds);
+        haze.RelativeTransform=anchor;haze.Opacity=.82;dc.DrawRectangle(haze,null,bounds);
         var glow=new RadialGradientBrush(Color.FromArgb(128,179,207,249),Color.FromArgb(0,182,217,255)){
             Center=new Point(.14,-.18),GradientOrigin=new Point(.14,-.18),RadiusX=spread,RadiusY=.86*spread};
-        dc.DrawRectangle(glow,null,bounds);
+        glow.RelativeTransform=anchor;dc.DrawRectangle(glow,null,bounds);
         var reflection=new RadialGradientBrush(Color.FromArgb(90,185,164,234),Color.FromArgb(0,182,152,243)){
             Center=new Point(1,1.1),GradientOrigin=new Point(1,1.1),RadiusX=.65*spread,RadiusY=spread};
-        dc.DrawRectangle(reflection,null,bounds);
+        reflection.RelativeTransform=anchor;dc.DrawRectangle(reflection,null,bounds);
     }
     public static Brush Pane(Box box,double actualHeight,double? top){
         Update();
@@ -157,7 +157,7 @@ static partial class Frost {
         ImageBrush crop;
         int version;
         Rect last,screen;
-        double opacity;
+        double opacity,anchorY,anchorHeight;
         int blur;
         bool light;
         string color;
@@ -165,9 +165,9 @@ static partial class Frost {
             Update();
             var rect=new Rect(box.X,top,box.W,height);
             var monitor=Monitor(box);
-            if(brush==null||version!=revision||last.Size!=rect.Size||opacity!=box.Opacity||
+            if(brush==null||anchorY!=box.Y-top||anchorHeight!=box.H||version!=revision||last.Size!=rect.Size||opacity!=box.Opacity||
                 blur!=box.Blur||light!=box.Light||color!=box.Color||screen!=monitor){
-                screen=monitor;
+                screen=monitor;anchorY=box.Y-top;anchorHeight=box.H;
                 brush=BuildPane(box,rect,screen,out crop);
                 if(crop==null)brush.Freeze();
                 version=revision;opacity=box.Opacity;blur=box.Blur;light=box.Light;color=box.Color;
@@ -175,15 +175,23 @@ static partial class Frost {
             last=rect;return brush;
         }
     }
+    internal static Transform LightAnchor(Box box,Rect rect){
+        if(!box.Hover||rect.Height<=0)return Transform.Identity;
+        double span=Math.Max(240,box.H);
+        return new MatrixTransform(1,0,0,span/rect.Height,0,(box.Y-rect.Top-span*.2)/rect.Height);
+    }
     static DrawingBrush BuildPane(Box box,Rect rect,Rect screen,out ImageBrush crop){
         Journal.Count("Frost.BuildPane");
         crop=ForScreen(screen)==null?null:Crop(Blurred(screen,box.Blur),screen,rect);
         var local=new Rect(0,0,rect.Width,rect.Height);
         double opacity=box.Opacity/100;
+        // Anchor decorative gradients to the title instead of squeezing the
+        // full pane lighting into 40 DIPs when a hover pane rolls up.
+        var anchor=LightAnchor(box,rect);
         var group=new DrawingGroup();
         using(var dc=group.Open()){
             if(crop!=null)dc.DrawRectangle(crop,null,local);
-            else SolidLight(dc,local,box);
+            else SolidLight(dc,local,box,anchor);
             // Keep icons and text on the separate sharp foreground layer.
             dc.DrawRectangle(UI.Paint(box.Color,(box.Light?.4:.21)+.43*opacity),null,local);
             if(!box.Light)dc.DrawRectangle(UI.Paint("#070E21",.10),null,local);
@@ -191,7 +199,7 @@ static partial class Frost {
             sheen.GradientStops.Add(new GradientStop(Color.FromArgb(box.Light?(byte)76:(byte)32,255,255,255),0));
             sheen.GradientStops.Add(new GradientStop(Color.FromArgb(5,247,251,255),.47));
             sheen.GradientStops.Add(new GradientStop(Color.FromArgb(23,9,18,48),1));
-            dc.DrawRectangle(sheen,null,local);
+            sheen.RelativeTransform=anchor;dc.DrawRectangle(sheen,null,local);
             var grain=new ImageBrush(Grain()){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,72,72),Opacity=.032,Stretch=Stretch.Fill};
             dc.DrawRectangle(grain,null,local);
         }

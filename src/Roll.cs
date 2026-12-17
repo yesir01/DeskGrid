@@ -28,14 +28,23 @@ partial class GroupView {
                 if(!Composing)return;
                 bool open=expanded;
                 Journal.Rate("native.done."+b.Id,400,"DComp",LogName+" 合成结束 "+(RollSeconds*1000).ToString("0")+"ms");
-                if(open)BeginHandoff();
+                BeginHandoff();
                 StopRoll();
                 if(!open)Expand(false);else if(refitPending)RefreshFit();
             });
-            finish.Start();Journal.Count("DComp.Start");return true;
+            Journal.Count("DComp.Start");return true;
         }catch(Exception ex){
             EndComposition();board.CompositionFailed=true;Journal.Error("DComp",ex);return false;
         }
+    }
+    internal void NativeFailed(){
+        board.CompositionFailed=true;
+        if(Composing)Expand(expanded);
+    }
+    internal void NativeStarted(IntPtr visual){
+        if(visual!=nativeVisual||finish==null)return;
+        rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+        finish.Start();
     }
     IntPtr pendingVisual;
     System.Windows.Threading.DispatcherTimer handoffTimeout;
@@ -68,12 +77,12 @@ partial class GroupView {
         }));
     }
     static bool fenceUnavailable;
-    bool CompleteLiveFrame(){
+    internal static bool CompleteLiveFrame(){
         if(fenceUnavailable)return false;
         try{
             const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public;
             var type=typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext",true);
-            var ctx=type.GetMethod("From",flags|System.Reflection.BindingFlags.Static).Invoke(null,new object[]{Dispatcher});
+            var ctx=type.GetMethod("From",flags|System.Reflection.BindingFlags.Static).Invoke(null,new object[]{System.Windows.Threading.Dispatcher.CurrentDispatcher});
             type.GetMethod("CompleteRender",flags|System.Reflection.BindingFlags.Instance).Invoke(ctx,null);
             return true;
         }catch(Exception ex){
@@ -88,7 +97,7 @@ partial class GroupView {
     }
     void EndComposition(){
         if(finish!=null){finish.Stop();finish=null;}
-        if(Composing){Opacity=1;board.Compositor.Remove(ref nativeVisual);}
+        if(Composing){Opacity=1;board.Compositor.Remove(ref nativeVisual,true);}
     }
     internal double RollSeconds{get{return revealClip==null?0:(System.Diagnostics.Stopwatch.GetTimestamp()-rollStarted)/(double)System.Diagnostics.Stopwatch.Frequency;}}
     internal bool InTransition{get{return revealClip!=null;}}

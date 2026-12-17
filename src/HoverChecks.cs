@@ -89,6 +89,18 @@ static partial class Verification {
             Check(restarted&&!v.HandingOff&&!v.Composing&&v.Height==Box.HeaderHeight,"leaving during presentation cancels the old frame without disrupting the new close");
         }
         enter();Drain(525);
+        var other=sample.Groups[1];other.Hover=true;
+        d.Render();Drain(90);v=find();
+        var peer=d.Layer.Children.OfType<GroupView>().First(q=>q.Group==other);
+        exit();peer.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
+        Check(v.InTransition&&peer.InTransition&&!v.HoverOpen&&peer.HoverOpen,"neighbor starts opening during close");
+        bool closeOverlap=false;
+        EventHandler closing=delegate{if(v.HandingOff&&v.Height==Box.HeaderHeight&&v.Opacity==1)closeOverlap=true;};
+        System.Windows.Media.CompositionTarget.Rendering+=closing;
+        Drain(620);System.Windows.Media.CompositionTarget.Rendering-=closing;
+        Check((!native||closeOverlap)&&!v.HandingOff&&!peer.HandingOff&&!peer.InTransition&&!v.InTransition&&peer.HoverOpen,"both panes complete coordinated handoff");
+        peer.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
+        enter();Drain(620);
         var chevron=Descend<Button>(v).First(k=>Convert.ToString(k.ToolTip)=="展开或收起");
         Click(chevron);Drain(525);
         Check(!v.HoverOpen&&first.Hover&&!first.Fold&&v==find(),"manual fold does not turn off per-group hover");

@@ -66,6 +66,12 @@ class Center:Window {
     }
     void Add(UIElement el){main.Children.Add(el);}
     void Section(string text){Add(UI.Text(text,14,UI.Ink,true).Margin(0,6,0,10));}
+    bool pendingTab;
+    internal void TabChanged(){
+        if(pendingTab||!IsVisible)return;
+        pendingTab=true;
+        UI.Later(delegate{pendingTab=false;if(IsVisible)Rebuild();});
+    }
     public void Rebuild(){
         main.Children.Clear();nav.Children.Clear();
         for(int i=0;i<titles.Length;i++){
