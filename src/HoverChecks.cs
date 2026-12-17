@@ -36,6 +36,8 @@ static partial class Verification {
         Action enter=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
         Action exit=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
         enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==345,"hover starts 345 ms opening transition");
+        var rounded=v.Clip as System.Windows.Media.RectangleGeometry;
+        Check(rounded!=null&&rounded.RadiusX==first.Radius&&rounded.RadiusY==first.Radius,"animated group keeps rounded clip");
         bool native=v.Composing,sawHandoff=false;
         EventHandler observe=delegate{
             if(v.HandingOff&&v.Opacity==1&&!v.InTransition&&v.Clip==null)sawHandoff=true;
@@ -45,7 +47,7 @@ static partial class Verification {
         Journal.Info("Verify","原生合成="+v.Composing);
         Check(!Program.SoftwareOnly||!v.Composing,"software override skips the native compositor");
         if(Environment.GetEnvironmentVariable("DESKGRID_REQUIRE_DCOMP")=="1")
-            Check(v.Composing&&v.Opacity==0&&v.CacheMode==null,"DirectComposition displays the uploaded group instead of a WPF bitmap cache");
+            Check(v.NativeRunning&&v.OpacityMask!=null&&v.CacheMode==null,"native opening keeps the live header and masks the body");
         Check(v.Composing||originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>2000000||
             Math.Max(v.Width,v.Height)*Win.Scale>4096,"bounded hover bitmap cache during animation");
         var cache=originalCache as System.Windows.Media.BitmapCache;
@@ -56,7 +58,7 @@ static partial class Verification {
         System.Windows.Media.CompositionTarget.Rendering-=observe;
         Check(sawHandoff==native&&!v.HandingOff,"live pane is restored before the compositor releases the final frame");
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.Height>Box.HeaderHeight,"opening completes at full height");
-        Check(!v.Composing&&v.Opacity==1&&v.CacheMode==null,"idle open pane restores WPF and releases all surfaces");
+        Check(!v.Composing&&v.OpacityMask==null&&v.Opacity==1&&v.CacheMode==null,"idle open pane restores WPF and releases all surfaces");
         exit();originalCache=v.CacheMode;Check(!v.HoverOpen&&v.InTransition,"zero delay starts closing transition before MouseLeave returns");
         Drain(125);
         double middle=v.VisiblePaneHeight;
@@ -94,13 +96,16 @@ static partial class Verification {
         var peer=d.Layer.Children.OfType<GroupView>().First(q=>q.Group==other);
         exit();peer.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
         Check(v.InTransition&&peer.InTransition&&!v.HoverOpen&&peer.HoverOpen,"neighbor starts opening during close");
+        Check(!native||peer.NativeRunning,"opening does not wait for the other pane to finish hiding");
         bool closeOverlap=false;
         EventHandler closing=delegate{if(v.HandingOff&&v.Height==Box.HeaderHeight&&v.Opacity==1)closeOverlap=true;};
         System.Windows.Media.CompositionTarget.Rendering+=closing;
         Drain(620);System.Windows.Media.CompositionTarget.Rendering-=closing;
         Check((!native||closeOverlap)&&!v.HandingOff&&!peer.HandingOff&&!peer.InTransition&&!v.InTransition&&peer.HoverOpen,"both panes complete coordinated handoff");
+        int reuse=d.Compositor.Reused;
         peer.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
         enter();Drain(620);
+        Check(!native||(d.Compositor.Reused>=reuse+2&&d.Compositor.CachedPixels<=4000000),"both adjacent textures reused within the cache budget");
         var chevron=Descend<Button>(v).First(k=>Convert.ToString(k.ToolTip)=="展开或收起");
         Click(chevron);Drain(525);
         Check(!v.HoverOpen&&first.Hover&&!first.Fold&&v==find(),"manual fold does not turn off per-group hover");

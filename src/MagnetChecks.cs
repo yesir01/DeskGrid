@@ -103,6 +103,8 @@ static partial class Verification {
         v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});Drain(70);
         var menu=Descend<Button>(v).First(x=>Convert.ToString(x.ToolTip)=="分组菜单");
         var midpoint=menu.TranslatePoint(new Point(menu.ActualWidth/2,menu.ActualHeight/2),d.Layer);
+        var clip=v.Clip as System.Windows.Media.RectangleGeometry;
+        Check(clip!=null&&clip.RadiusX==lower.Radius&&clip.RadiusY==lower.Radius,"upward animation has rounded corners");
         Check(v.InTransition&&v.Clip.Bounds.Bottom==v.Height,"upward transition keeps the lower edge anchored");
         Check(v.OnScreen.Bottom==Win.Work.Bottom&&v.Height>40&&v.Height<lower.H&&Math.Abs(d.Absolute(midpoint).Y-lower.Y-20)<2,"bottom-edge hover opens upward with stationary title");
         d.BeginMove(lower);d.MovingBy(new Vector(-55,0),true);

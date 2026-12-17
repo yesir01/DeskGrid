@@ -32,14 +32,24 @@ sealed class PaneCompositor : IDisposable {
     static void Number(IntPtr p,int slot,float value){Ok(Method<Scalar>(p,slot)(p,value));}
     IntPtr device,context,target,root;
     int active;
-    // One recent local texture for quick reversals and a subsequent close.
-    // Never retain a retired view or an entire desktop texture.
-    IntPtr recent;
-    GroupView owner;
-    object key;
+    // A single texture thrashes when two adjacent groups alternate.
+    // Bound the retained BGRA pixels independently of the number of groups.
+    sealed class CachedPane {
+        internal GroupView View;
+        internal object Key;
+        internal IntPtr Surface;
+        internal int Pixels;
+    }
+    readonly System.Collections.Generic.List<CachedPane> recent=new System.Collections.Generic.List<CachedPane>();
+    internal int CachedPixels{get;private set;}
+    internal int Reused{get;private set;}
+    void Evict(int index){
+        var item=recent[index];recent.RemoveAt(index);
+        CachedPixels-=item.Pixels;Drop(ref item.Surface);
+    }
     internal void Forget(GroupView view){
-        if(owner!=view)return;
-        Drop(ref recent);owner=null;key=null;
+        int i=recent.FindIndex(x=>x.View==view);
+        if(i>=0)Evict(i);
     }
     readonly DispatcherTimer idle;
     internal PaneCompositor(){idle=UI.Timer(8000,Dispose);}
@@ -65,18 +75,25 @@ sealed class PaneCompositor : IDisposable {
         if(active!=0)return;
         if(batch!=null){batch.Abort();batch=null;}
         starting.Clear();
-        Forget(owner);Drop(ref root);Drop(ref target);Drop(ref device);Drop(ref context);
+        while(recent.Count>0)Evict(0);
+        Drop(ref root);Drop(ref target);Drop(ref device);Drop(ref context);
     }
     // WPF can spend a whole frame building the next pane. Publish all
     // changes from one input turn together, after the live layer is hidden.
     readonly System.Collections.Generic.Dictionary<IntPtr,GroupView> starting=new System.Collections.Generic.Dictionary<IntPtr,GroupView>();
     DispatcherOperation batch;
+    void Attach(IntPtr visual,bool above=true){
+        Ok(Method<Add>(root,16)(root,visual,above?1:0,IntPtr.Zero));
+    }
     void ScheduleCommit(){
         if(batch!=null)return;
         batch=Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(delegate{
             batch=null;
             GroupView.CompleteLiveFrame();
-            try{Commit();}
+            try{
+                foreach(var pair in starting)Attach(pair.Key,pair.Value.HoverOpen);
+                Commit();
+            }
             catch(Exception ex){
                 Journal.Error("DComp.Commit",ex);
                 var failed=new System.Collections.Generic.List<GroupView>(starting.Values);
@@ -116,7 +133,7 @@ sealed class PaneCompositor : IDisposable {
             }
         }finally{Marshal.FreeHGlobal(data);}
     }
-    internal IntPtr Show(IntPtr hwnd,GroupView view,Point pos,bool above,double from,double to,double seconds){
+    internal IntPtr Show(IntPtr hwnd,GroupView view,Point pos,bool above,double from,double to,double seconds,bool bodyOnly){
         Init(hwnd);idle.Stop();
         IntPtr visual=IntPtr.Zero,surface=IntPtr.Zero,clip=IntPtr.Zero,animation=IntPtr.Zero;
         bool attached=false;
@@ -124,23 +141,34 @@ sealed class PaneCompositor : IDisposable {
             int w=(int)Math.Ceiling(view.Width*Win.Scale),h=(int)Math.Ceiling(view.Height*Win.Scale);
             Ok(Method<Make>(device,7)(device,out visual));
             object stamp=view.SurfaceKey();
-            if(recent!=IntPtr.Zero&&owner==view&&key.Equals(stamp)){
-                Set(visual,15,recent);
+            int hit=recent.FindIndex(x=>x.View==view&&x.Key.Equals(stamp));
+            if(hit>=0){
+                var item=recent[hit];recent.RemoveAt(hit);recent.Add(item);
+                Set(visual,15,item.Surface);Reused++;
                 Journal.Count("DComp.Reuse");
             }else{
-                Forget(owner);
+                Forget(view);
+                while(recent.Count>=4||CachedPixels+w*h>4000000)Evict(0);
                 Ok(Method<Surface>(device,8)(device,w,h,87,1,out surface));
                 Paint(surface,view,w,h);
                 Set(visual,15,surface);
-                owner=view;key=stamp;recent=surface;surface=IntPtr.Zero;
+                recent.Add(new CachedPane{View=view,Key=stamp,Surface=surface,Pixels=w*h});
+                CachedPixels+=w*h;surface=IntPtr.Zero;
                 Journal.Count("DComp.Paint");
             }
             Number(visual,4,Program.Test?-10000:(float)Math.Round(pos.X*Win.Scale));
             Number(visual,6,(float)Math.Round(pos.Y*Win.Scale));
             Ok(Method<Make>(device,24)(device,out clip));
-            Number(clip,4,0);Number(clip,8,w);Number(clip,above?10:6,above?h:0);
+            Number(clip,4,0);Number(clip,8,w);
+            float header=bodyOnly?(float)Math.Round(Box.HeaderHeight*Win.Scale):0;
+            Number(clip,above?10:6,above?h-header:header);
+            // IDCompositionRectangleClip scalar radius setters, in device pixels.
+            // The stationary corners already exist in the captured image.
+            float radius=(float)(view.RollRadius*Win.Scale);
+            int first=above?12:20;
+            for(int slot=first;slot<first+8;slot+=2)Number(clip,slot,radius);
             Ok(Method<Make>(device,25)(device,out animation));
-            float start=(float)((above?view.Height-from:from)*h/view.Height);
+            float start=bodyOnly?(above?h-header:header):(float)((above?view.Height-from:from)*h/view.Height);
             float end=(float)((above?view.Height-to:to)*h/view.Height);
             // Match GroupView.Progress so a reversal starts at the current edge.
             double a=seconds*.18,d=seconds*.30,v=(end-start)/(.76*seconds);
@@ -150,8 +178,14 @@ sealed class PaneCompositor : IDisposable {
             Ok(segment(animation,seconds-d,(float)(end-v*d/2),(float)v,(float)(-v/(2*d)),0));
             Ok(Method<End>(animation,8)(animation,seconds,end));
             Set(clip,above?5:9,animation);Set(visual,13,clip);
-            Ok(Method<Add>(root,16)(root,visual,1,IntPtr.Zero));attached=true;
-            ScheduleCommit();starting[visual]=view;active++;
+            // Only a fresh opening has no overlapping WPF content. Never
+            // publish a pending close along with it before WPF is ready.
+            if(bodyOnly){
+                Attach(visual);attached=true;Commit();
+            }else{
+                ScheduleCommit();starting[visual]=view;
+            }
+            active++;
             return visual;
         }catch{
             if(attached)Method<Link>(root,17)(root,visual);
@@ -160,8 +194,9 @@ sealed class PaneCompositor : IDisposable {
     }
     internal void Remove(ref IntPtr visual,bool defer=false){
         if(visual==IntPtr.Zero)return;
-        starting.Remove(visual);
+        bool queued=starting.Remove(visual);
         try{
+            if(queued)return;
             Set(root,17,visual);
             if(defer)ScheduleCommit();else if(batch==null)Commit();
         }
