@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.3.2";
+    internal const string ReleaseVersion="2.3.3";
     internal static bool Test,Login;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -88,8 +88,8 @@ static class Program {
                     }
                     Journal.Error("App","未处理的界面异常，桌面分区已暂停");
                     if(h!=null)h.Running=false;
-                    Win.NativeIcons(false);
                     if(h!=null&&h.Desk!=null)h.Desk.Hide();
+                    Win.NativeIcons(false);
                     UI.Error("操作未完成，已暂停并尝试还原桌面图标。\n"+e.Exception.Message);
                 };
                 h.Signal=signal;h.Start();
@@ -167,8 +167,8 @@ partial class Hub {
     Forms.NotifyIcon tray;
     DispatcherTimer save,refresh,tick;
     HwndSource messages;
-    bool busy,rerun,startPeek,autoKnown,autoEnabled;
-    internal bool DirectEnabled{get{return Win.CanKeep(Win.DirectDesktop,autoEnabled,S.HideNative,Running&&Status=="");}}
+    bool busy,rerun,startPeek,autoKnown,autoEnabled,scanFailed;
+    internal bool DirectEnabled{get{return Win.CanKeep(Win.DirectDesktop,autoEnabled,true,Running&&Status=="");}}
     public void UpdateLogin(){
         autoEnabled=Win.ConfirmedLogin();
         autoKnown=true;
@@ -179,7 +179,7 @@ partial class Hub {
         if(!Program.Test){
             // Save the final layout before logoff or shutdown.
             if(save.IsEnabled)Flush();
-            Win.EndSession(!autoKnown?Running&&S.HideNative:DirectEnabled);
+            Win.EndSession(!autoKnown?Running&&!WaitingForIcons:DirectEnabled);
         }
         Cleanup();
     }
@@ -225,7 +225,7 @@ partial class Hub {
         // disk watchers. A slow desktop directory must never block the board.
         UI.Later(delegate{
             if(Closing)return;
-            if(!Program.Test)Task.Run(()=>{Updates.CleanupOldDownloads();LoginFrame.Forget();});
+            if(!Program.Test)Task.Run(()=>{Store.CleanLegacySnapshots();Updates.CleanupOldDownloads();LoginFrame.Forget();});
             SetupTray();
             Watch();
             try{Win.DefaultStartup();}catch(Exception ex){
@@ -237,6 +237,7 @@ partial class Hub {
         });
     }
     public void Enable(){
+        if(scanFailed&&!busy){ReadingInitial=true;Scan();}
         ApplyDesktop();
         Flush();
     }
@@ -247,24 +248,54 @@ partial class Hub {
         }catch{}
         Running=true;Desk.Hidden=false;
         retryUntil=DateTime.UtcNow.AddSeconds(12);
+        day=DateTime.Today;
+        if(scanFailed&&!ReadingInitial){Pause();if(!Program.Test)Show(0);return;}
+        StopIconWait();
+        // Explorer processes ShowWindowAsync on its own thread. Do not expose
+        // the layered window until the icon list has actually disappeared.
+        iconWait=UI.Timer(35,TryShowDesktop);
+        iconWait.Start();
+        TryShowDesktop();
+    }
+    DispatcherTimer iconWait;
+    internal bool WaitingForIcons{get{return iconWait!=null;}}
+#if VERIFY
+    internal Func<bool> TestIconsHidden;
+#endif
+    void StopIconWait(){
+        if(iconWait!=null)iconWait.Stop();
+        iconWait=null;
+    }
+    void TryShowDesktop(){
+        if(!WaitingForIcons||Closing||!Running){StopIconWait();return;}
+        bool ready=Win.IconsHidden();
+#if VERIFY
+        if(TestIconsHidden!=null)ready=TestIconsHidden();
+#endif
+        if(!ready){
+            if(DateTime.UtcNow>=retryUntil){
+                Status="未能确认 Windows 桌面图标已隐藏，已暂停分区。请检查资源管理器后重新启用。";
+                Journal.Warn("Desktop",Status);Pause();if(!Program.Test)Show(0);return;
+            }
+            Win.NativeIcons(true,autoKnown?DirectEnabled:Win.Persisting);
+            return;
+        }
+        StopIconWait();
+        Journal.Info("Desktop","已确认系统图标隐藏，显示桌面分区");
         Desk.Position();Desk.Render();
         if(!Desk.IsVisible)Desk.Show();
         Desk.Area.Apply(Desk.Handle);
         Desk.Lower();Hotkeys();if(startPeek){startPeek=false;Desk.Peek(true);}
         UI.Later(SyncNativeIcons);
-        day=DateTime.Today;UI.Later(delegate{if(Running&&!Closing)UI.Try(()=>Store.Daily(S));});
         if(Settings!=null)Settings.Rebuild();
     }
     public void SyncNativeIcons(){
-        if(Program.Test||Closing||!Running)return;
-        if(!S.HideNative||Status!=""){
-            Win.NativeIcons(false);LoginFrame.Forget();return;
-        }
-        if(!ReadingInitial&&autoKnown&&Desk.DisplayReady)Win.NativeIcons(true,DirectEnabled);
+        if(Program.Test||Closing||!Running||WaitingForIcons)return;
+        if(autoKnown)Win.NativeIcons(true,DirectEnabled);
     }
     public void Pause(){
         Journal.Info("App","暂停桌面分区");
-        Running=false;LoginFrame.Close();Win.NativeIcons(false);Desk.Peek(false);Desk.Hide();Hotkeys();
+        Running=false;StopIconWait();LoginFrame.Close();Desk.Hide();Desk.Peek(false);Win.NativeIcons(false);Hotkeys();
         if(Settings!=null)Settings.Rebuild();
     }
     public void SessionSwitched(object sender,SessionSwitchEventArgs args){
@@ -298,13 +329,13 @@ partial class Hub {
         }
         if(PauseSignal!=null&&PauseSignal.WaitOne(0)){Pause();Show(0);}
         if(Signal!=null&&Signal.WaitOne(0))Show(0);
-        if(!Running||SessionLocked)return;
+        if(!Running||SessionLocked||WaitingForIcons)return;
         Desk.Maintain();
         if(DateTime.UtcNow<retryUntil){
-            if(S.HideNative&&Status==""&&!Win.ManagingIcons)SyncNativeIcons();
+            if(Status==""&&!Win.ManagingIcons)SyncNativeIcons();
             if(!busy&&Status!=""&&counter%4==3)Scan();
         }
-        if(day!=DateTime.Today){day=DateTime.Today;UI.Try(()=>Store.Daily(S));Scan();}
+        if(day!=DateTime.Today){day=DateTime.Today;Scan();}
         if(++counter%10==0){
             try{
                 Frost.Update();
@@ -314,7 +345,7 @@ partial class Hub {
                 }
             }catch(Exception ex){Program.Log(ex);}
             if(counter%100==0)UpdateLogin();
-            if(S.HideNative&&Status=="")SyncNativeIcons();
+            SyncNativeIcons();
             if(Watches.Count==0||counter%100==0)Scan();
         }
     }
@@ -433,8 +464,9 @@ partial class Hub {
         }
         ExternalPins=result.ExternalPins;MissingPins=result.MissingPins;
         Files=result.Files;Status=string.Join(" ",result.Errors);ReadingInitial=false;Bind(false);
-        if(Running){
-            if(Status!="")Win.NativeIcons(false);
+        scanFailed=result.Errors.Count>0&&Files.Count==0;
+        if(Running&&scanFailed){Pause();if(!Program.Test)Show(0);}
+        if(Running&&!WaitingForIcons){
             if(updateSurface){Desk.Render();UI.Later(SyncNativeIcons);}
             else Desk.Refresh();
         }
@@ -477,7 +509,7 @@ partial class Hub {
         S.RemoveTab(b,t);Desk.Folders.Remove(t.Id);Changed(true);
     }
     public void Replace(State next){
-        next.Validate();Store.Snapshot(S,"恢复前");S=next;
+        next.Validate();S=next;
         Desk.Folders.Clear();Desk.Queries.Clear();Desk.Back.Clear();Desk.Forward.Clear();Desk.Revealed=false;Desk.RevealOne=null;Desk.Hidden=false;Desk.Position();Changed(true);Hotkeys();
         if(Running)UI.Later(SyncNativeIcons);
     }
@@ -561,7 +593,8 @@ partial class Hub {
     public void Quit(){if(Copies>0){UI.Error("正在处理文件，请在操作完成后退出。");return;}Journal.Info("App","用户退出");Cleanup();Application.Current.Shutdown();}
     public void Cleanup(){
         if(Closing)return;Closing=true;tick.Stop();refresh.Stop();Icons.Stop();
-        LoginFrame.Close();
+        StopIconWait();LoginFrame.Close();
+        if(Desk!=null&&Desk.IsVisible)Desk.Hide();
         Win.NativeIcons(false);
         if(save.IsEnabled)Flush();StopWatch();
         if(messages!=null){Running=false;Hotkeys();messages.Dispose();messages=null;}

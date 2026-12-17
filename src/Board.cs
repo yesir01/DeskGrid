@@ -230,7 +230,7 @@ partial class Board:Window {
         Journal.Count("Board.Render");
         if(DraggingGroups||Sizing!=null)CancelPointer();
         Chosen.RemoveWhere(b=>!S.Visible.Contains(b)||b.Locked||S.Lock);
-        Layer.Background=IsPeek?UI.Paint("#08132C",.58):S.HideNative&&!App.ReadingInitial&&App.Status==""?UI.Paint("#000000",.005):Brushes.Transparent;
+        Layer.Background=IsPeek?UI.Paint("#08132C",.58):!App.ReadingInitial&&App.Status==""?UI.Paint("#000000",.005):Brushes.Transparent;
         var visibleBoxes=S.Visible.Where(b=>!Drawing&&(!Hidden||b.Keep||IsPeek)).ToList();
         var ids=new HashSet<string>(visibleBoxes.Select(b=>b.Id));
         var existing=new Dictionary<string,GroupView>();
@@ -277,6 +277,7 @@ partial class Board:Window {
         if(Hidden)Banner("分组已隐藏  ·  "+(S.Hotkeys&&S.Shortcuts[1]!=0?App.KeyName(1):"托盘菜单")+" 恢复");
     }
     public void Peek(bool on){
+        if(on&&App.WaitingForIcons)return;
         EndDraw();Drawing=false;
         IsPeek=on;Topmost=on;
         if(on){if(!IsVisible)Show();if(!Program.Test){Activate();Focus();}}

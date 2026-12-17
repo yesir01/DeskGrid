@@ -94,7 +94,12 @@ static partial class Verification {
         var delayed=new TaskCompletionSource<Hub.FileScan>();
         var session=new Hub{Roots=new[]{data,pub}};
         try{
+            bool ready=false;
+            session.TestIconsHidden=()=>ready;
             session.Start(delayed.Task);
+            Drain(90);
+            Check(session.WaitingForIcons&&!session.Desk.IsVisible,"board waits for Explorer to confirm hidden icons");
+            ready=true;
             Drain(120);
             Check(session.Running&&session.ReadingInitial&&session.Desk.IsVisible&&
                 session.Desk.Layer.Children.OfType<GroupView>().Count()==5,
@@ -109,14 +114,16 @@ static partial class Verification {
             var second=new TaskCompletionSource<Hub.FileScan>();
             var paused=new Hub{Roots=new[]{data,pub}};
             try{
-                paused.Start(second.Task);paused.Pause();second.SetResult(result);Drain(220);
+                paused.TestIconsHidden=()=>false;paused.Start(second.Task);paused.Pause();paused.TestIconsHidden=()=>true;second.SetResult(result);Drain(220);
                 Check(!paused.Running&&!paused.Desk.IsVisible,"late startup scan cannot undo a manual pause");
             }finally{paused.Cleanup();paused.Desk.Close();}
             var problem=new Hub.FileScan();problem.Errors.Add("test scan failure");
             var failed=new Hub{Roots=new[]{data,pub}};
             try{
                 failed.Start(Task.FromResult(problem));Drain(120);
-                Check(!failed.DirectEnabled&&failed.Status!="","failed startup scan cannot retain hidden icons");
+                Check(!failed.DirectEnabled&&!failed.Desk.IsVisible&&failed.Status!="","failed startup scan cannot retain hidden icons");
+                failed.Enable();Drain(450);
+                Check(failed.Running&&failed.Desk.IsVisible&&failed.Status=="","manual resume retries failed scan and recovers");
             }finally{failed.Cleanup();failed.Desk.Close();}
         }finally{session.Cleanup();session.Desk.Close();}
     }

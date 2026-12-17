@@ -58,6 +58,7 @@ static class SetupBridge {
                     catch(UnauthorizedAccessException){if(retry>45)throw;Thread.Sleep(100);}
                 }
             }finally{if(File.Exists(stage))File.Delete(stage);}
+            Store.CleanLegacySnapshots();
             try{
                 var init=Process.Start(new ProcessStartInfo(target,"--init-startup"){UseShellExecute=false,CreateNoWindow=true});
                 if(init!=null)using(init)init.WaitForExit(5000);

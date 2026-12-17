@@ -78,7 +78,7 @@ class Center:Window {
         signal.Child=UI.Row(dot.Margin(1,0,9),UI.Text(app.Running?"分区运行中":"分区未启用",12,UI.Ink,true));
         Button action=UI.Btn(app.Running?"暂停分区":"启用桌面分区",delegate{
             if(app.Running)app.Pause();
-            else{app.Enable();if(!Program.Test)Close();}
+            else{app.Enable();if(!Program.Test&&app.Running)Close();}
         },!app.Running,app.Running?"\uE769":"\uE768");
         Add(UI.Dock(null,UI.Stack(UI.Text(titles[section],23,UI.Ink,true),UI.Para(sub[section])),section==0||!app.Running?action:null).Margin(0,0,0,14));
         if(app.Status!="")Add(UI.Card(UI.Para(app.Status)));
@@ -118,11 +118,6 @@ class Center:Window {
             UI.Text(S.Private?"隐私模式":S.Active.Name,21,UI.White,true).Margin(0,4),stats.Margin(0,20),UI.Text("主屏幕示意图  ·  文件位置不变",11,"#DCE3FF").Margin(0,18));
         summary.VerticalAlignment=VerticalAlignment.Center;
         var hero=new Border{CornerRadius=new CornerRadius(14),Padding=new Thickness(24,19,19,19),Background=new LinearGradientBrush(Color.FromRgb(35,49,92),Color.FromRgb(74,80,181),16),Child=UI.Dock(null,summary,Map(S))};Add(hero.Margin(0,0,0,16));
-        var hide=UI.Check("运行期间隐藏 Windows 原桌面图标",S.HideNative,v=>{
-            S.HideNative=v;app.Save();
-            if(app.Running){app.Desk.Render();UI.Later(app.SyncNativeIcons);}
-        });hide.FontWeight=FontWeights.SemiBold;
-        Add(UI.Card(UI.Stack(hide,UI.Para("暂停或退出后恢复原设置。开启“开机自启”后，登录时将直接呈现整理后的桌面。"))));
         var links=new UniformGrid{Columns=app.Running?3:2};
         links.Children.Add(Quick(UI.Glyph("\uE710",20,UI.Blue),"新建分组","使用默认大小",()=>app.Create(false)));
         links.Children.Add(Quick(UI.Glyph("\uE8B7",20,UI.Blue),"文件夹入口","在桌面浏览目录",()=>app.Create(true)));
@@ -154,11 +149,11 @@ class Center:Window {
         for(int i=0;i<3;i++){
             int mode=i;var button=UI.Btn(new[]{"经典布局","平铺","双列"}[i],delegate{
                 if(S.Lock){UI.Error("请先在外观与操作中解除布局锁定。");return;}
-                UI.Try(delegate{Store.Snapshot(S,"排列前");S.Arrange(Win.Work,mode);app.Changed();});
+                UI.Try(delegate{S.Arrange(Win.Work,mode);app.Changed();});
             });
             presets.Children.Add(button.Margin(0,0,5));
         }
-        Add(UI.Card(UI.Dock(null,UI.Stack(UI.Text("排列到主屏幕",13,UI.Ink,true),UI.Para("自动保存排列前的布局")),presets),12));
+        Add(UI.Card(UI.Dock(null,UI.Stack(UI.Text("排列到主屏幕",13,UI.Ink,true),UI.Para("如需保留原布局，请先手动保存快照")),presets),12));
         foreach(var b in S.Visible.ToList()){
             var accent=new Border{Background=UI.Paint(b.Color),Width=5,CornerRadius=new CornerRadius(3)};
             var title=UI.Text(b.Label(),14,UI.Ink,true);title.ToolTip=b.Label();
@@ -201,12 +196,11 @@ class Center:Window {
         Add(UI.Para("只对用户桌面和公共桌面上的文件生效。固定项目可通过右键菜单取消固定，恢复自动归类。"));
     }
 
-    static string LoginText(LoginMode mode,bool hideNative){
+    static string LoginText(LoginMode mode){
         if(mode==LoginMode.Off)return "开启后，登录 Windows 时自动启动桌格，并直接显示整理后的桌面布局。";
         string channel=mode==LoginMode.Immediate?"已启用登录任务与注册表双重自启保障。":
             mode==LoginMode.Registry?"已通过当前用户注册表启用开机自启。":"已通过启动目录启用开机自启。";
-        string detail=hideNative?"关机时保留隐藏系统图标状态，开机直接呈现整理后的桌面；暂停或退出会自动恢复原设置。":
-            "当前保留了 Windows 原图标；在“桌面概览”勾选隐藏原图标后，开机可直接呈现纯净的分区桌面。";
+        string detail="启用分区前隐藏系统图标，暂停或退出时恢复原设置。";
         return channel+detail;
     }
     void Options(){
@@ -248,14 +242,14 @@ class Center:Window {
             UI.Para("拖动左右边缘可吸附到相同宽度或对齐边缘。按住 Alt 暂停吸附，按 Esc 取消拖动。"),
             UI.Check("锁定所有分组的位置和大小",S.Lock,v=>{S.Lock=v;app.Changed();}),
             UI.Check("双击空白处隐藏或恢复分组",S.Quick,v=>{S.Quick=v;app.Save();}),
-            UI.Para("保留 Windows 原图标时，请通过托盘隐藏分组，在桌面概览中绘制分组。")
+            UI.Para("暂停或退出分区后，Windows 桌面图标会恢复原设置。")
         )));
         Section("启动");
         var mode=Win.StartupMode();
-        var startupInfo=UI.Para(LoginText(mode,S.HideNative));
+        var startupInfo=UI.Para(LoginText(mode));
         Add(UI.Card(UI.Stack(
             UI.Check("开机自启",mode!=LoginMode.Off,v=>{
-                try{Win.Startup(v);app.UpdateLogin();mode=Win.StartupMode();startupInfo.Text=LoginText(mode,S.HideNative);}
+                try{Win.Startup(v);app.UpdateLogin();mode=Win.StartupMode();startupInfo.Text=LoginText(mode);}
                 catch(Exception ex){Rebuild();UI.Error(ex.Message);}
             }),
             startupInfo,
@@ -263,7 +257,7 @@ class Center:Window {
         )));
     }
     void Backups(){
-        var take=UI.Btn("保存快照",delegate{UI.Try(delegate{Store.Snapshot(S,"手动");Rebuild();});},true,"\uE74E");
+        var take=UI.Btn("保存快照",delegate{UI.Try(delegate{Store.Snapshot(S);Rebuild();});},true,"\uE74E");
         var export=UI.Btn("导出布局",delegate{
             var dlg=new SaveFileDialog{Filter="桌格布局 (*.json)|*.json",FileName="DeskGrid-"+DateTime.Today.ToString("yyyyMMdd")+".json"};
             if(dlg.ShowDialog(this)==true)UI.Try(()=>Store.Save(S,dlg.FileName));
@@ -273,8 +267,7 @@ class Center:Window {
             if(dlg.ShowDialog(this)==true)Restore(dlg.FileName);
         });
         Add(UI.Card(UI.Stack(UI.Dock(null,UI.Row(take,export.Margin(8,0,8),import),UI.Btn("打开目录",()=>{Directory.CreateDirectory(Store.History);Win.Open(Store.History);})),
-            UI.Check("每天自动备份，保留最近 30 份自动快照",S.Daily,v=>{S.Daily=v;app.Save();if(v)UI.Try(()=>Store.Daily(S));}).Margin(0,16,0,5),
-            UI.Para("布局包含文件路径，不包含文件内容。请只导入可信来源的布局。恢复前会自动保存当前状态。"))));
+            UI.Para("布局包含文件路径，不包含文件内容。请只导入可信来源的布局。仅手动保存快照，恢复前请按需保存当前布局。"))));
         Section("快照历史");
         string[] paths=Directory.Exists(Store.History)?Directory.GetFiles(Store.History,"*.json"):new string[0];
         if(paths.Length==0)Add(UI.Card(UI.Para("尚无快照，点击上方的「保存快照」创建第一份。")));
@@ -282,11 +275,11 @@ class Center:Window {
             var name=UI.Text(Path.GetFileNameWithoutExtension(path),13,UI.Ink,true);
             Add(UI.Card(UI.Dock(UI.Glyph("\uE81C",18,UI.Blue).Margin(0,0,12),name,UI.Btn("恢复",()=>Restore(path))),12));
         }
-        Add(UI.Btn("恢复初始分组与规则",delegate{if(UI.Confirm("恢复初始布局并备份当前布局？"))UI.Try(()=>app.Replace(State.Initial(Win.Work)));}));
+        Add(UI.Btn("恢复初始分组与规则",delegate{if(UI.Confirm("恢复初始布局？当前布局将被替换，不会自动备份。"))UI.Try(()=>app.Replace(State.Initial(Win.Work)));}));
     }
     void Restore(string path){
         UI.Try(delegate{var state=Store.Read(path);
-            if(UI.Confirm("确认恢复这份布局？\n"+state.Pages.Count+" 个页面，"+state.Groups.Count+" 个分组，"+state.Rules.Count+" 条规则。"))app.Replace(state);
+            if(UI.Confirm("确认恢复这份布局？当前布局将被替换，不会自动备份。\n"+state.Pages.Count+" 个页面，"+state.Groups.Count+" 个分组，"+state.Rules.Count+" 条规则。"))app.Replace(state);
         });
     }
     void Shortcuts(){
@@ -300,7 +293,7 @@ class Center:Window {
         }
         if(app.Conflicts!="")Add(UI.Card(UI.Para("以下快捷键被占用，请在“自定义快捷键”中修改。  "+app.Conflicts)));
         Add(UI.Card(p));
-        Add(UI.Para("右键选择“新建”创建文件或文件夹，Shift + 右键打开 Windows 菜单。隐藏原图标时，右键拖动桌面空白处创建分组。滚动鼠标滚轮或按住中键水平拖动可切换页面。"));
+        Add(UI.Para("右键选择“新建”创建文件或文件夹，Shift + 右键打开 Windows 菜单。右键拖动桌面空白处创建分组。滚动鼠标滚轮或按住中键水平拖动可切换页面。"));
     }
 }
 }

@@ -96,8 +96,17 @@ static partial class Verification {
         s.Groups[1].Tab.Pins.Clear();s.Rules.RemoveAt(0);
         Store.Save(s,Store.FileName);s.Private=true;Store.Save(s,Store.FileName);
         Check(Store.Read(Store.FileName).Private&&!Store.Read(Store.FileName+".bak").Private,"atomic save, backup, JSON round-trip");
-        s.Private=false;Store.Daily(s);Store.Daily(s);
-        Check(Directory.GetFiles(Store.History,"*.json").Length==1,"only one daily snapshot");
+        s.Private=false;
+        var manual=Store.Snapshot(s);
+        foreach(string suffix in new[]{"自动","排列前","恢复前","手动"})
+            Store.Save(s,Path.Combine(Store.History,"2026-12-16 10-01-35-123 "+suffix+".json"));
+        string other=Path.Combine(Store.History,"我的布局 自动.json");
+        Store.Save(s,other);
+        string unrelated=Path.Combine(Store.History,"2026-12-16 10-01-35-124 自动.json");
+        File.WriteAllText(unrelated,"unrelated");
+        Check(Store.CleanLegacySnapshots()==3&&Store.CleanLegacySnapshots()==0,"only legacy automatic snapshots are removed on upgrade");
+        Check(File.Exists(manual)&&File.Exists(other)&&File.Exists(unrelated)&&Directory.GetFiles(Store.History,"*.json").Length==4,"manual snapshots, exports and unrelated documents survive cleanup");
+        File.Delete(unrelated);
         State copy=Store.Copy(s);copy.Groups[0].Color="bad";bool refused=false;
         try{copy.Validate();}catch(InvalidDataException){refused=true;}Check(refused,"reject corrupt layout");
         copy=Store.Copy(s);copy.RemoveTab(copy.Groups[1],copy.Groups[1].Tab);copy.Validate();
@@ -153,6 +162,7 @@ static partial class Verification {
         report.Add("Windows DWM settings backdrop accepted = "+center.AcrylicActive);
         for(int i=0;i<6;i++){
             center.Go(i);Drain(60);
+            if(i==0||i==4)Check(!Descend<CheckBox>(center).Any(c=>Convert.ToString(c.Content).Contains("原桌面图标")||Convert.ToString(c.Content).Contains("自动备份")),"retired icon and backup controls absent "+i);
             if(i==3)HoverControls(center,h);
             if(i==3||i==5)Check(Descend<CheckBox>(center).Count(c=>object.Equals(c.Content,"启用全局快捷键"))==(i==5?1:0),"one home for global hotkey setting "+i);
             var contents=(FrameworkElement)center.Content;

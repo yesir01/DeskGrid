@@ -111,6 +111,11 @@ static partial class Win {
         IntPtr list=IconList();
         if(list!=IntPtr.Zero&&(owned||list==previous)&&!IsWindowVisible(list))ShowWindowAsync(list,8);
     }
+    internal static bool IconsHidden(){
+        if(Program.Test)return true;
+        IntPtr list=IconList();
+        return list!=IntPtr.Zero&&!IsWindowVisible(list);
+    }
     public static void NativeIcons(bool hide,bool durable=false){
         if(Program.Test||leaving)return;
         try{

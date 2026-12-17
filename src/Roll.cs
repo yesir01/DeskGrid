@@ -34,13 +34,15 @@ partial class GroupView {
     }
     static bool CacheFits(double width,double height){
         double x=width*Win.Scale,y=height*Win.Scale;
-        return x>0&&y>0&&x<=4096&&y<=4096&&x*y<=1000000;
+        return x>0&&y>0&&x<=4096&&y<=4096&&x*y<=2000000;
     }
     void CachePane(){
-        if(RenderOptions.ProcessRenderMode==System.Windows.Interop.RenderMode.SoftwareOnly||!CacheFits(Width,Height)){ReleasePane();return;}
+        if(!CacheFits(Width,Height)){ReleasePane();return;}
         if(CacheMode==null){
             Journal.Count("BitmapCache.Alloc");
-            CacheMode=new BitmapCache{SnapsToDevicePixels=true};
+            // Limit the animated surface to about 3 MiB even at high DPI.
+            double scale=Math.Min(1,Math.Sqrt(800000/(Width*Height*Win.Scale*Win.Scale)));
+            CacheMode=new BitmapCache(scale){SnapsToDevicePixels=true};
         }
     }
     void ReleasePane(){

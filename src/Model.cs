@@ -117,7 +117,7 @@ public class State {
     const int DisplayLimit=16;
     string displayKey;
     public List<Rule> Rules=new List<Rule>();
-    public bool HideNative=true,Private,Quick=true,Snap=true,Lock,Daily=true,Hotkeys=true,Single,ShowExt=true,AllHover,StartPeek;
+    public bool Private,Quick=true,Snap=true,Lock,Hotkeys=true,Single,ShowExt=true,AllHover,StartPeek;
     public int Gap=12,SnapMillimeters=10;
     public int HoverCloseMs=0;
     public const int MaxHoverCloseMs=60000;
@@ -369,16 +369,28 @@ public static class Store {
             else File.Move(temp,path);
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    public static string Snapshot(State s,string why){
-        string path=Path.Combine(History,DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss-fff")+" "+why+".json");Save(s,path);return path;
+    public static string Snapshot(State s){
+        string path=Path.Combine(History,DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss-fff")+" 手动.json");Save(s,path);return path;
     }
-    public static void Daily(State s){
-        if(!s.Daily)return;
-        Directory.CreateDirectory(History);
-        if(!Directory.GetFiles(History,DateTime.Today.ToString("yyyy-MM-dd")+" * 自动.json").Any()){
-            Snapshot(s,"自动");
-            foreach(string old in Directory.GetFiles(History,"* 自动.json").OrderByDescending(p=>p).Skip(30))File.Delete(old);
-        }
+    internal static int CleanLegacySnapshots(){
+        int removed=0;
+        try{
+            if(!Directory.Exists(History)||(File.GetAttributes(History)&FileAttributes.ReparsePoint)!=0)return 0;
+            foreach(string path in Directory.GetFiles(History,"*.json")){
+                string name=Path.GetFileName(path);
+                if(!Regex.IsMatch(name,@"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3} (自动|排列前|恢复前)\.json\z"))continue;
+                DateTime stamp;
+                if(!DateTime.TryParseExact(name.Substring(0,23),"yyyy-MM-dd HH-mm-ss-fff",
+                   System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out stamp))continue;
+                try{
+                    if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
+                    Read(path); // Leave unrelated or unrecognized documents untouched.
+                    File.Delete(path);removed++;
+                }catch(Exception ex){Journal.Warn("Migration","跳过无法确认或清理的快照 "+ex.GetType().Name);}
+            }
+        }catch(Exception ex){Program.Log(ex);}
+        if(removed!=0)Journal.Info("Migration","清理旧版自动快照 "+removed+" 份");
+        return removed;
     }
 }
 }

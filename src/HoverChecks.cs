@@ -25,8 +25,10 @@ static partial class Verification {
         Action exit=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
         enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==300,"hover starts 300 ms opening transition");
         var originalCache=v.CacheMode;
-        Check(originalCache is System.Windows.Media.BitmapCache||System.Windows.Media.RenderOptions.ProcessRenderMode==System.Windows.Interop.RenderMode.SoftwareOnly||v.Width*v.Height*Win.Scale*Win.Scale>1000000||
+        Check(originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>2000000||
             Math.Max(v.Width,v.Height)*Win.Scale>4096,"bounded hover bitmap cache during animation");
+        var cache=originalCache as System.Windows.Media.BitmapCache;
+        Check(cache==null||v.Width*v.Height*Math.Pow(Win.Scale*cache.RenderAtScale,2)<=800001,"animated bitmap stays within pixel budget");
         Drain(115);
         Check(v.VisiblePaneHeight>Box.HeaderHeight&&v.VisiblePaneHeight<v.Height,"opening reveals a partial frame while keeping content at full size");
         Drain(260);
