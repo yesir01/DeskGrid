@@ -7,10 +7,43 @@ partial class GroupView {
     internal const int RollMs=345;
     RectangleGeometry revealClip;
     long rollStarted;
+    int surfaceVersion;
+    internal object SurfaceKey(){
+        return new {surfaceVersion,iconVersion,drawn,Width,Height,opensAbove,marked,ScreenTop,b.X,
+            Win.Scale,Frost.Revision,scroll.VerticalOffset,search.Visibility,search.Text};
+    }
+    IntPtr nativeVisual;
+    System.Windows.Threading.DispatcherTimer finish;
+    internal bool Composing{get{return nativeVisual!=IntPtr.Zero;}}
+    double NativeHeight{get{return rollFrom+(rollTo-rollFrom)*Progress(RollSeconds*1000/durationMs);}}
+    bool Compose(double start,double end,double ms){
+        if(Program.SoftwareOnly||board.CompositionFailed||board.Handle==IntPtr.Zero||!IsLoaded||!CacheFits(Width,Height))return false;
+        try{
+            UpdateLayout();
+            var pos=TranslatePoint(new Point(),board);
+            nativeVisual=board.Compositor.Show(board.Handle,this,pos,opensAbove,start,end,ms/1000);
+            rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+            Opacity=0;
+            finish=UI.Timer((int)Math.Ceiling(ms)+16,delegate{
+                if(!Composing)return;
+                bool open=expanded;
+                Journal.Rate("native.done."+b.Id,400,"DComp",LogName+" 合成结束 "+(RollSeconds*1000).ToString("0")+"ms");
+                StopRoll();
+                if(!open)Expand(false);else if(refitPending)RefreshFit();
+            });
+            finish.Start();Journal.Count("DComp.Start");return true;
+        }catch(Exception ex){
+            EndComposition();board.CompositionFailed=true;Journal.Error("DComp",ex);return false;
+        }
+    }
+    void EndComposition(){
+        if(finish!=null){finish.Stop();finish=null;}
+        if(Composing){Opacity=1;board.Compositor.Remove(ref nativeVisual);}
+    }
     internal double RollSeconds{get{return revealClip==null?0:(System.Diagnostics.Stopwatch.GetTimestamp()-rollStarted)/(double)System.Diagnostics.Stopwatch.Frequency;}}
     internal bool InTransition{get{return revealClip!=null;}}
     internal bool HoverOpen{get{return expanded;}}
-    internal double VisiblePaneHeight{get{return revealClip==null?Height:revealClip.Rect.Height;}}
+    internal double VisiblePaneHeight{get{return Composing?NativeHeight:revealClip==null?Height:revealClip.Rect.Height;}}
     // WPF can skip a clock tick while creating the first surface. Advance
     // only on distinct composition frames and bound catch-up after a stall.
     TimeSpan? lastFrame;
@@ -74,7 +107,7 @@ partial class GroupView {
     }
     void StopRoll(bool preserveCache=false){
         if(revealClip==null)return;
-        CompositionTarget.Rendering-=OnRollFrame;
+        EndComposition();CompositionTarget.Rendering-=OnRollFrame;
         revealClip=null;if(!preserveCache)ReleasePane();
         Clip=null;
     }
@@ -102,14 +135,15 @@ partial class GroupView {
         double travel=Math.Abs(end-start);
         Journal.Count(open?"Roll.Open":"Roll.Close");
         if(travel<.1){ReleasePane();if(!open)Expand(false);else if(refitPending)RefreshFit();return;}
-        CachePane();
-        var clip=new RectangleGeometry(Slice(start));
-        revealClip=clip;Clip=clip;rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();
-        // Let the compositor pace the animation, without a fixed-rate timer.
         double ms=reverse?RollDuration(travel,Height-Box.HeaderHeight):RollMs;
+        rollFrom=start;rollTo=end;durationMs=ms;
+        bool native=Compose(start,end,ms);
+        if(!native){CachePane();rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
+        revealClip=new RectangleGeometry(Slice(native?Height:start));Clip=revealClip;
         Journal.Rate("roll."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+(reverse?"（中途反转）":"")+" 高度 "+
-            start.ToString("0")+"→"+end.ToString("0")+" 宽 "+Width.ToString("0")+(opensAbove?" 向上":"")+" "+ms.ToString("0")+"ms 位图缓存="+(CacheMode!=null));
-        rollFrom=start;rollTo=end;durationMs=ms;elapsedMs=0;lastFrame=null;frameCount=0;largestGap=0;
+            start.ToString("0")+"→"+end.ToString("0")+" 宽 "+Width.ToString("0")+(opensAbove?" 向上":"")+" "+ms.ToString("0")+"ms DComp="+native+" 位图缓存="+(CacheMode!=null));
+        if(native)return;
+        elapsedMs=0;lastFrame=null;frameCount=0;largestGap=0;
         CompositionTarget.Rendering+=OnRollFrame;
     }
 }

@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Security.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Xaml.dll','System.Xml.dll','Microsoft.CSharp.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll') | ForEach-Object { '/reference:' + (Join-Path $fx $_) }
+$refs = @('System.dll','System.Core.dll','System.IO.Compression.dll','System.Drawing.dll','System.Security.dll','System.Windows.Forms.dll','System.Web.Extensions.dll','System.Xaml.dll','System.Xml.dll','Microsoft.CSharp.dll','WPF\WindowsBase.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll') | ForEach-Object { '/reference:' + (Join-Path $fx $_) }
 $files=Get-ChildItem -LiteralPath .\src -Filter '*.cs'
 $flags=@()
 $output='DeskGrid.exe'

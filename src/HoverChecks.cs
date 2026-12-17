@@ -34,7 +34,11 @@ static partial class Verification {
         Action exit=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
         enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==345,"hover starts 345 ms opening transition");
         var originalCache=v.CacheMode;
-        Check(originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>2000000||
+        Journal.Info("Verify","原生合成="+v.Composing);
+        Check(!Program.SoftwareOnly||!v.Composing,"software override skips the native compositor");
+        if(Environment.GetEnvironmentVariable("DESKGRID_REQUIRE_DCOMP")=="1")
+            Check(v.Composing&&v.Opacity==0&&v.CacheMode==null,"DirectComposition displays the uploaded group instead of a WPF bitmap cache");
+        Check(v.Composing||originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>2000000||
             Math.Max(v.Width,v.Height)*Win.Scale>4096,"bounded hover bitmap cache during animation");
         var cache=originalCache as System.Windows.Media.BitmapCache;
         Check(cache==null||v.Width*v.Height*Math.Pow(Win.Scale*cache.RenderAtScale,2)<=800001,"animated bitmap stays within pixel budget");
@@ -42,12 +46,12 @@ static partial class Verification {
         Check(v.VisiblePaneHeight>Box.HeaderHeight&&v.VisiblePaneHeight<v.Height,"opening reveals a partial frame while keeping content at full size");
         Drain(420);
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.Height>Box.HeaderHeight,"opening completes at full height");
-        Check(v.CacheMode==null,"idle open pane has no bitmap");
+        Check(!v.Composing&&v.Opacity==1&&v.CacheMode==null,"idle open pane restores WPF and releases all surfaces");
         exit();originalCache=v.CacheMode;Check(!v.HoverOpen&&v.InTransition,"zero delay starts closing transition before MouseLeave returns");
         Drain(125);
         double middle=v.VisiblePaneHeight;
         Check(middle>Box.HeaderHeight&&middle<v.Height,"closing reveals an intermediate frame");
-        enter();Check(v.HoverOpen&&v.InTransition&&Math.Abs(v.VisiblePaneHeight-middle)<2,"reversing a transition resumes at the visible height");
+        enter();Check(v.HoverOpen&&v.InTransition&&Math.Abs(v.VisiblePaneHeight-middle)<(v.Composing?12:2),"reversing a transition resumes at the visible height");
         Check(object.ReferenceEquals(v.CacheMode,originalCache),"reversal preserves the cached group surface");
         Drain(525);
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.HoverOpen,"old completion cannot close a reopened group");

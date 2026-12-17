@@ -85,7 +85,7 @@ partial class GroupView:Border {
     // A directory rescan can return identical items. Invalidate icon requests
     // only when the actual tiles change, or when this view leaves the board.
     internal void Retire(){
-        Journal.Count("GroupView.Retire");
+        board.Compositor.Forget(this);Journal.Count("GroupView.Retire");
         EndBand(false);StopRoll();ReleasePane();CancelHoverClose();version++;iconVersion++;
         if(delay!=null)delay.Stop();
     }
@@ -128,6 +128,11 @@ partial class GroupView:Border {
         BorderBrush=UI.Paint("#FFFFFF",.23);UpdateMaterial();
         ClipToBounds=true;Focusable=true;
         color=b.Light?UI.Ink:UI.White;dim=b.Light?"#31405D":"#DCE5F9";
+        PreviewMouseDown+=delegate(object sender,MouseButtonEventArgs e){
+            if(!Composing)return;
+            if(!Slice(VisiblePaneHeight).Contains(e.GetPosition(this))){e.Handled=true;return;}
+            if(expanded)Expand(true);
+        };
         PreviewMouseRightButtonDown+=delegate{pressedShift=ShellMenu.Shift;};
         if(board.Covered(b)){Cover();return;}
         Grid all=new Grid();Child=all;
@@ -196,7 +201,7 @@ partial class GroupView:Border {
     void Expand(bool on){
         Journal.Count(on?"Expand.On":"Expand.Off");
         StopRoll();
-        if(!on)ReleasePane();
+        if(!on){navigationFloor=0;ReleasePane();}
         expanded=on;Height=Folded?Box.HeaderHeight:b.H;
         opensAbove=false;
         if(on&&Hover)FitContents();
@@ -355,7 +360,18 @@ partial class GroupView:Border {
     void Navigate(string dir,bool add=true){
         if(add){HistoryStack(false).Push(Folder);HistoryStack(true).Clear();}
         board.Folders[tab.Id]=dir;board.Queries[tab.Id]="";board.Offsets[tab.Id]=0;
-        board.Render();app.Watch();
+        if(Hover&&expanded){
+            CancelHoverClose();
+            navigationFloor=Height;navigationAbove=opensAbove;
+            if(InTransition)Expand(true);
+        }
+        // Update the navigation strip in place instead of replacing the
+        // hovered GroupView and losing its input state on every path change.
+        search.Text="";search.Visibility=Visibility.Collapsed;
+        if(delay!=null)delay.Stop();
+        tools.Children.RemoveAt(0);tools.Children.Insert(0,Nav());
+        displayedQuery="";signature=Snapshot();scroll.ScrollToTop();
+        items=new List<Entry>();error="";Filter();Refresh();app.Watch();
     }
     UIElement Nav(){
         var back=UI.Icon("\uE72B","后退",()=>History(false),dim,25);back.IsEnabled=HistoryStack(false).Count>0;

@@ -20,8 +20,8 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.3.4";
-    internal static bool Test,Login;
+    internal const string ReleaseVersion="2.3.5";
+    internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
         if(args.Length==2&&args[0]=="--install-product")return SetupBridge.Install(args[1]);
@@ -52,8 +52,9 @@ static class Program {
             bool first;
             using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid."+(Test?Guid.NewGuid().ToString():"Show.v1"),out first)){
                 if(!first){if(SignalSettings(Login))signal.Set();return 0;}
-                // Let WPF use the graphics driver unless compatibility mode is requested.
-                if(File.Exists(Path.Combine(Store.Home,"software.txt")))
+                SoftwareOnly=File.Exists(Path.Combine(Store.Home,"software.txt"));
+                // Keep the full desktop software-backed. Only local animation surfaces go to DWM.
+                if(SoftwareOnly||!File.Exists(Path.Combine(Store.Home,"hardware.txt")))
                     System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
                 try{StartJournal();}catch{} // Diagnostics are optional even during startup.
                 if(!Test){
@@ -81,7 +82,7 @@ static class Program {
                         Journal.Warn("App","内存或渲染资源不足，切换为软件渲染并释放缓存");
                         try{
                             System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
-                            Material.Reset();h.Icons.ClearCache();Hub.CompactMemory();
+                            SoftwareOnly=true;Material.Reset();h.Icons.ClearCache();Hub.CompactMemory();
                             if(h.Running&&h.Desk!=null)UI.Later(()=>h.Desk.SchedulePosition());
                             return;
                         }catch(Exception recEx){Log(recEx);}

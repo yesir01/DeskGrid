@@ -39,7 +39,7 @@ static class NewItems {
             stem=stem.Substring(0,stem.Length-kind.Ext.Length);
         return CheckedName(stem,kind.Ext);
     }
-    static string CheckedName(string stem,string suffix){
+    internal static string CheckedName(string stem,string suffix){
         if(string.IsNullOrWhiteSpace(stem))throw new ArgumentException("请输入名称。");
         if(stem.IndexOfAny(Path.GetInvalidFileNameChars())>=0||stem.EndsWith(".")||stem.EndsWith(" "))
             throw new ArgumentException("名称不能包含路径或 \\ / : * ? \" < > |，结尾不能是点或空格。");

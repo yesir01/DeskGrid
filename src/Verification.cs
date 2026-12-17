@@ -140,7 +140,7 @@ static partial class Verification {
         RecycleChecks(h);
         CreationChecks(h);
         MagnetChecks(h);
-        HoverChecks(h);
+        HoverChecks(h);ArchiveChecks(h,data);
         SizeChecks(h,portal);
         var firstView=desk.Layer.Children.OfType<GroupView>().First();
         var btn=Descend<Button>(firstView).First(x=>Convert.ToString(x.ToolTip)=="展开或收起");
@@ -184,6 +184,7 @@ static partial class Verification {
         var options=portalView.BuildGroupMenu().Items.OfType<MenuItem>();
         Check(options.Any(i=>object.Equals(i.Header,"刷新文件夹"))&&options.Any(i=>object.Equals(i.Header,"文件夹选项")),"portal has local refresh and grouped options");
         Check(portalView.BuildItemMenu(new Entry(Path.Combine(portal,"子文件夹"))).Items.OfType<MenuItem>().Any(i=>object.Equals(i.Header,"在资源管理器中打开")),"portal keeps the distinct external open action");
+        PortalVisit(h,s.Groups[2],portal);
         desk.Queries[t.Id]="*.pdf";desk.Render();Drain();
         Check(Entry.Read(portal).Count(a=>Rule.MatchText(a.Name,desk.Queries[t.Id]))==1,"portal filter");
         s.Private=true;desk.Render();Drain();Render(desk.Layer,"privacy",(int)desk.Width,(int)desk.Height);

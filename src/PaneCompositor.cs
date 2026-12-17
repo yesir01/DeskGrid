@@ -1,0 +1,149 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace DeskGrid {
+// One DirectComposition tree per board. Only active groups have surfaces.
+// ABI slots below refer to the original Windows 8 interfaces (not Device2).
+sealed class PaneCompositor : IDisposable {
+    [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter,int driver,IntPtr software,int flags,IntPtr levels,int count,int sdk,out IntPtr device,out int level,out IntPtr context);
+    [DllImport("dcomp.dll")] static extern int DCompositionCreateDevice(IntPtr dxgi,ref Guid iid,out IntPtr device);
+    delegate int Call(IntPtr self);
+    delegate int Make(IntPtr self,out IntPtr value);
+    delegate int Target(IntPtr self,IntPtr hwnd,int top,out IntPtr target);
+    delegate int Surface(IntPtr self,int w,int h,int format,int alpha,out IntPtr surface);
+    delegate int Draw(IntPtr self,IntPtr rect,ref Guid iid,out IntPtr obj,out System.Drawing.Point offset);
+    delegate int Link(IntPtr self,IntPtr other);
+    delegate int Scalar(IntPtr self,float value);
+    delegate int Add(IntPtr self,IntPtr child,int above,IntPtr reference);
+    delegate int Cubic(IntPtr self,double at,float c,float v,float a,float jerk);
+    delegate int End(IntPtr self,double at,float value);
+    [StructLayout(LayoutKind.Sequential)] struct Box3 {public int X,Y,Z,Right,Bottom,Back;}
+    delegate void Upload(IntPtr context,IntPtr texture,int sub,ref Box3 box,IntPtr data,int pitch,int depth);
+    static T Method<T>(IntPtr p,int slot) where T:class{
+        return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(p),slot*IntPtr.Size),typeof(T));
+    }
+    static void Ok(int hr){if(hr<0)Marshal.ThrowExceptionForHR(hr);}
+    static void Drop(ref IntPtr p){if(p!=IntPtr.Zero){Marshal.Release(p);p=IntPtr.Zero;}}
+    static void Set(IntPtr p,int slot,IntPtr value){Ok(Method<Link>(p,slot)(p,value));}
+    static void Number(IntPtr p,int slot,float value){Ok(Method<Scalar>(p,slot)(p,value));}
+    IntPtr device,context,target,root;
+    int active;
+    // One recent local texture for quick reversals and a subsequent close.
+    // Never retain a retired view or an entire desktop texture.
+    IntPtr recent;
+    GroupView owner;
+    object key;
+    internal void Forget(GroupView view){
+        if(owner!=view)return;
+        Drop(ref recent);owner=null;key=null;
+    }
+    readonly DispatcherTimer idle;
+    internal PaneCompositor(){idle=UI.Timer(8000,Dispose);}
+    void Init(IntPtr hwnd){
+        if(device!=IntPtr.Zero)return;
+        IntPtr d3d=IntPtr.Zero,dxgi=IntPtr.Zero;
+        try{
+            int level;
+            // WARP uploads the local bitmap. DWM owns playback and composition.
+            Ok(D3D11CreateDevice(IntPtr.Zero,5,IntPtr.Zero,32,IntPtr.Zero,0,7,out d3d,out level,out context));
+            Guid id=new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+            Ok(Marshal.QueryInterface(d3d,ref id,out dxgi));
+            id=new Guid("C37EA93A-E7AA-450D-B16F-9746CB0407F3");
+            Ok(DCompositionCreateDevice(dxgi,ref id,out device));
+            Ok(Method<Target>(device,6)(device,hwnd,1,out target));
+            Ok(Method<Make>(device,7)(device,out root));
+            Set(target,3,root);
+        }catch{Dispose();throw;}
+        finally{Drop(ref dxgi);Drop(ref d3d);}
+    }
+    public void Dispose(){
+        idle.Stop();
+        if(active!=0)return;
+        Forget(owner);Drop(ref root);Drop(ref target);Drop(ref device);Drop(ref context);
+    }
+    void Commit(){Ok(Method<Call>(device,3)(device));}
+    void Paint(IntPtr surface,GroupView view,int w,int h){
+        var canvas=new DrawingVisual();
+        var bounds=new Rect((Point)VisualTreeHelper.GetOffset(view),view.RenderSize);
+        using(var dc=canvas.RenderOpen()){
+            dc.DrawRectangle(new VisualBrush(view){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=bounds,Stretch=Stretch.Fill},null,new Rect(0,0,w,h));
+        }
+        var bmp=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
+        bmp.Render(canvas);
+        int pitch=w*4,bytes=pitch*h;
+        IntPtr data=Marshal.AllocHGlobal(bytes),surface2D=IntPtr.Zero,texture=IntPtr.Zero;
+        try{
+            bmp.CopyPixels(new Int32Rect(0,0,w,h),data,bytes,pitch);
+            // An empty capture must never replace the live view.
+            if(Marshal.ReadByte(data,(h/2)*pitch+(w/2)*4+3)==0)throw new InvalidOperationException("空白局部位图");
+            var iid=new Guid("cafcb56c-6ac3-4889-bf47-9e23bbd260ec");
+            System.Drawing.Point offset;
+            Ok(Method<Draw>(surface,3)(surface,IntPtr.Zero,ref iid,out surface2D,out offset));
+            try{
+                iid=new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+                Ok(Marshal.QueryInterface(surface2D,ref iid,out texture));
+                var box=new Box3{X=offset.X,Y=offset.Y,Right=offset.X+w,Bottom=offset.Y+h,Back=1};
+                Method<Upload>(context,48)(context,texture,0,ref box,data,pitch,0);
+            }finally{
+                Drop(ref texture);Drop(ref surface2D);Ok(Method<Call>(surface,4)(surface));
+            }
+        }finally{Marshal.FreeHGlobal(data);}
+    }
+    internal IntPtr Show(IntPtr hwnd,GroupView view,Point pos,bool above,double from,double to,double seconds){
+        Init(hwnd);idle.Stop();
+        IntPtr visual=IntPtr.Zero,surface=IntPtr.Zero,clip=IntPtr.Zero,animation=IntPtr.Zero;
+        bool attached=false;
+        try{
+            int w=(int)Math.Ceiling(view.Width*Win.Scale),h=(int)Math.Ceiling(view.Height*Win.Scale);
+            Ok(Method<Make>(device,7)(device,out visual));
+            object stamp=view.SurfaceKey();
+            if(recent!=IntPtr.Zero&&owner==view&&key.Equals(stamp)){
+                Set(visual,15,recent);
+                Journal.Count("DComp.Reuse");
+            }else{
+                Forget(owner);
+                Ok(Method<Surface>(device,8)(device,w,h,87,1,out surface));
+                Paint(surface,view,w,h);
+                Set(visual,15,surface);
+                owner=view;key=stamp;recent=surface;surface=IntPtr.Zero;
+                Journal.Count("DComp.Paint");
+            }
+            Number(visual,4,Program.Test?-10000:(float)Math.Round(pos.X*Win.Scale));
+            Number(visual,6,(float)Math.Round(pos.Y*Win.Scale));
+            Ok(Method<Make>(device,24)(device,out clip));
+            Number(clip,4,0);Number(clip,8,w);Number(clip,above?10:6,above?h:0);
+            Ok(Method<Make>(device,25)(device,out animation));
+            float start=(float)((above?view.Height-from:from)*h/view.Height);
+            float end=(float)((above?view.Height-to:to)*h/view.Height);
+            // Match GroupView.Progress so a reversal starts at the current edge.
+            double a=seconds*.18,d=seconds*.30,v=(end-start)/(.76*seconds);
+            var segment=Method<Cubic>(animation,5);
+            Ok(segment(animation,0,start,0,(float)(v/(2*a)),0));
+            Ok(segment(animation,a,(float)(start+v*a/2),(float)v,0,0));
+            Ok(segment(animation,seconds-d,(float)(end-v*d/2),(float)v,(float)(-v/(2*d)),0));
+            Ok(Method<End>(animation,8)(animation,seconds,end));
+            Set(clip,above?5:9,animation);Set(visual,13,clip);
+            Ok(Method<Add>(root,16)(root,visual,1,IntPtr.Zero));attached=true;
+            Commit();active++;
+            return visual;
+        }catch{
+            if(attached)Method<Link>(root,17)(root,visual);
+            Drop(ref visual);if(active==0)Dispose();throw;
+        }finally{Drop(ref surface);Drop(ref clip);Drop(ref animation);}
+    }
+    internal void Remove(ref IntPtr visual){
+        if(visual==IntPtr.Zero)return;
+        try{Set(root,17,visual);Commit();}
+        catch(Exception ex){Journal.Error("DComp",ex);}
+        finally{Drop(ref visual);if(--active==0)idle.Start();}
+    }
+}
+partial class Board {
+    internal readonly PaneCompositor Compositor=new PaneCompositor();
+    internal bool CompositionFailed;
+}
+}

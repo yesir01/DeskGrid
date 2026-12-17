@@ -94,6 +94,7 @@ partial class Board:Window {
             Area.Apply(Handle);
         };
         InitSurface();
+        Closed+=delegate{foreach(var view in Layer.Children.OfType<GroupView>())view.Retire();Compositor.Dispose();};
         Activated+=delegate{if(!IsPeek)UI.Later(Lower);};
         ContentRendered+=delegate{if(IsVisible)Area.Apply(Handle);};
         Layer.LostMouseCapture+=delegate(object sender,MouseEventArgs e){
@@ -247,7 +248,7 @@ partial class Board:Window {
             GroupView v;
             if(!existing.TryGetValue(b.Id,out v)||!v.Matches(b)){
                 if(v!=null){v.Retire();Layer.Children.Remove(v);}
-                v=new GroupView(this,b);
+                var previous=v;v=new GroupView(this,b);v.ContinueVisit(previous);
             }else{
                 if(v.Portal)v.UpdateMaterial();
                 else v.Refresh();

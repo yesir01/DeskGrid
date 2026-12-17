@@ -4,7 +4,13 @@ using System.Windows.Controls;
 
 namespace DeskGrid {
 partial class GroupView {
-    bool refitPending;
+    bool refitPending,navigationAbove;
+    double navigationFloor;
+    internal void ContinueVisit(GroupView previous){
+        if(head==null||!Hover||previous==null||!previous.expanded||previous.b!=b||previous.tab==tab)return;
+        navigationAbove=previous.opensAbove;navigationFloor=previous.Height;
+        Expand(true);
+    }
     int TileColumns{
         get{return b.List?1:Math.Max(1,(int)Math.Floor((b.W-34)/Math.Max(74,b.Size+37)));}
     }
@@ -30,7 +36,10 @@ partial class GroupView {
         var work=board.Area.Closest(new Point(b.X+b.W/2,b.Y+20));
         double wanted=ContentsHeight();
         double below=work.Bottom-b.Y,above=b.Y+Box.HeaderHeight-work.Top;
-        opensAbove=wanted>below&&above>below;
+        // Keep the clicked row inside the hit area even when the child
+        // directory is empty or would normally open in the other direction.
+        opensAbove=navigationFloor>0?navigationAbove:wanted>below&&above>below;
+        wanted=Math.Max(navigationFloor,wanted);
         Height=Math.Min(wanted,opensAbove?above:below);
     }
     void RefreshFit(){

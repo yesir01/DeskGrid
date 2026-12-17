@@ -77,7 +77,7 @@ partial class GroupView {
         Action load=delegate{
             if(loaded||cancel())return;loaded=true;
             app.Icons.Get(entry,delegate(BitmapSource source){
-                slot.Children.Remove(placeholder);
+                surfaceVersion++;slot.Children.Remove(placeholder);
                 if(b.Tint){
                     var mask=new ImageBrush(source){Stretch=Stretch.Uniform};
                     var layer=new Border{Background=UI.Paint(tab.Color==""?dim:tab.Color),OpacityMask=mask};slot.Children.Add(layer);
@@ -156,6 +156,7 @@ partial class GroupView {
     }
     static readonly Brush selectionBrush=UI.Paint("#93B9FF",.44);
     void Highlight(){
+        surfaceVersion++;
         foreach(var pair in tiles)pair.Value.Background=selected.Contains(pair.Key)?selectionBrush:Brushes.Transparent;
         UpdateHeader();
     }
@@ -224,6 +225,10 @@ partial class GroupView {
         if(entry.Dir){
             UI.Item(m,"添加为文件夹入口",()=>app.Create(true,null,null,entry.Path));
             if(Portal)UI.Item(m,"在资源管理器中打开",()=>Win.Open(entry.Path));
+        }
+        if(paths.Length<=1&&!entry.Dir&&Archives.Supported(entry.Ext)){
+            string current=Portal?Folder:null;
+            UI.Item(m,Portal?"解压到当前文件夹":"解压到当前分组",()=>Archives.Start(board,tab,current,entry.Path));
         }
         NewItems.Add(m,board,tab,Portal?Folder:null);
         UI.Item(m,"打开所在位置",()=>Win.Locate(entry.Path));
