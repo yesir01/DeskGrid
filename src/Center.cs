@@ -217,29 +217,10 @@ class Center:Window {
         Add(UI.Card(UI.Stack(
             UI.Dock(target,UI.Row(),UI.Btn("编辑外观",()=>Editor.Appearance(app,list[target.SelectedIndex]),false,"\uE790")).Margin(0,0,0,10),
             UI.Check("显示文件扩展名",S.ShowExt,v=>{S.ShowExt=v;app.Changed();}),
-            UI.Check("单击打开项目",S.Single,v=>{S.Single=v;app.Save();}),
-            UI.Check("在文件夹入口中搜索子文件夹",S.DeepSearch,v=>{S.DeepSearch=v;app.Changed();})
-        )));
-        Section("悬停与收起");
-        Add(UI.Card(UI.Stack(
-            UI.Check("全部分组在鼠标移开后收起",S.AllHover,v=>{S.AllHover=v;app.Changed();}),
-            HoverSettings.Global(app).Margin(0,3,0,0),
-            UI.Para("展开高度随图标数量调整，展开和收起各用 0.3 秒。")
-        )));
-        Section("隐私");
-        Add(UI.Card(UI.Stack(
-            UI.Dock(null,UI.Check("全局隐私模式",S.Private,v=>app.Privacy()),UI.Btn("遮罩与显示方式",()=>Editor.Privacy(app))),
-            UI.Para("隐私遮罩只作用于桌格中的分组。设置、系统图标和资源管理器仍可显示文件名。")
+            UI.Check("单击打开项目",S.Single,v=>{S.Single=v;app.Save();})
         )));
         Section("桌面操作");
-        int[] distances={5,10,15,20};
-        var distance=UI.Choice(new[]{"约 0.5 厘米","约 1 厘米","约 1.5 厘米","约 2 厘米"},Array.IndexOf(distances,S.SnapMillimeters),i=>{S.SnapMillimeters=distances[i];app.Save();});
-        var gap=UI.Choice(new[]{"紧贴边缘","间隔 6 px","间隔 12 px","间隔 20 px"},S.TouchEdges?0:(S.Gap==6?1:S.Gap==20?3:2),
-            i=>{S.TouchEdges=i==0;if(i!=0)S.Gap=new[]{6,12,20}[i-1];app.Save();});
-        distance.IsEnabled=gap.IsEnabled=S.Snap;
         Add(UI.Card(UI.Stack(
-            UI.Dock(null,UI.Check("分组磁吸与对齐",S.Snap,v=>{S.Snap=v;distance.IsEnabled=gap.IsEnabled=v;app.Save();}),UI.Row(UI.Text("触发距离",12,UI.Muted).Margin(0,0,8),distance,UI.Text("吸附后",12,UI.Muted).Margin(18,0,8),gap)),
-            UI.Para("拖动左右边缘可吸附到相同宽度或对齐边缘。按住 Alt 暂停吸附，按 Esc 取消拖动。"),
             UI.Check("锁定所有分组的位置和大小",S.Lock,v=>{S.Lock=v;app.Changed();}),
             UI.Check("双击空白处隐藏或恢复分组",S.Quick,v=>{S.Quick=v;app.Save();}),
             UI.Para("暂停或退出分区后，Windows 桌面图标会恢复原设置。")
@@ -252,8 +233,7 @@ class Center:Window {
                 try{Win.Startup(v);app.UpdateLogin();mode=Win.StartupMode();startupInfo.Text=LoginText(mode);}
                 catch(Exception ex){Rebuild();UI.Error(ex.Message);}
             }),
-            startupInfo,
-            UI.Check("启动时打开快速查看",S.StartPeek,v=>{S.StartPeek=v;app.Save();})
+            startupInfo
         )));
     }
     void Backups(){

@@ -181,6 +181,7 @@ static partial class Verification {
         desk.Render();Drain(400);Render(desk.Layer,"portal",(int)desk.Width,(int)desk.Height);
         Check(Entry.Read(portal).Count()==5&&s.Groups[2].Tab==t,"folder portal and active tab");
         var portalView=desk.Layer.Children.OfType<GroupView>().First(v=>v.Group.Tab==t);
+        Check(Descend<Button>(portalView).Any(q=>object.Equals(q.ToolTip,"刷新文件夹")),"portal header refreshes current directory");
         var options=portalView.BuildGroupMenu().Items.OfType<MenuItem>();
         Check(options.Any(i=>object.Equals(i.Header,"刷新文件夹"))&&options.Any(i=>object.Equals(i.Header,"文件夹选项")),"portal has local refresh and grouped options");
         Check(portalView.BuildItemMenu(new Entry(Path.Combine(portal,"子文件夹"))).Items.OfType<MenuItem>().Any(i=>object.Equals(i.Header,"在资源管理器中打开")),"portal keeps the distinct external open action");

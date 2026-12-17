@@ -62,10 +62,10 @@ class Magnet {
         if(best.Edge!=Edge.None&&best.Score<=score)return;
         best=new Hit{Edge=edge,Other=neighbor,Score=score,Delta=delta,Held=held};
     }
-    static double Wall(double start,double length,double low,double high,int margin){
+    static double Wall(double start,double length,double low,double high,int margin,double limit){
         double a=low+margin-start,b=high-margin-length-start;
         double offset=Math.Abs(a)<=Math.Abs(b)?a:b;
-        return Math.Abs(offset)<9&&Fits(start+offset,length,low,high)?offset:0;
+        return Math.Abs(offset)<=limit&&Fits(start+offset,length,low,high)?offset:0;
     }
     public SnapResult Resolve(Rect raw,IEnumerable<Rect> adjacent,Rect work,Vector reach,int gap,int margin,bool enabled){
         var output=new SnapResult{Position=raw.TopLeft};
@@ -90,9 +90,9 @@ class Magnet {
             if(x.Held||(!y.Held&&x.Score/reach.X<=y.Score/reach.Y))y=new Hit();else x=new Hit();
         }
         double dx=x.Delta,dy=y.Delta;
-        if(x.Edge==Edge.None)dx=y.Edge==Edge.None?Wall(raw.X,raw.Width,work.Left,work.Right,margin):
+        if(x.Edge==Edge.None)dx=y.Edge==Edge.None?Wall(raw.X,raw.Width,work.Left,work.Right,margin,reach.X):
             Parallel(y.Other.Left-raw.Left,y.Other.Right-raw.Right,reach.X,raw.X,raw.Width,work.Left,work.Right);
-        if(y.Edge==Edge.None)dy=x.Edge==Edge.None?Wall(raw.Y,raw.Height,work.Top,work.Bottom,margin):
+        if(y.Edge==Edge.None)dy=x.Edge==Edge.None?Wall(raw.Y,raw.Height,work.Top,work.Bottom,margin,reach.Y):
             Parallel(x.Other.Top-raw.Top,x.Other.Bottom-raw.Bottom,reach.Y,raw.Y,raw.Height,work.Top,work.Bottom);
         latchX=x;latchY=y;
         output.Position=raw.TopLeft+new Vector(dx,dy);

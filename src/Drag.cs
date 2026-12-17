@@ -71,7 +71,7 @@ partial class Board {
             if(work!=calibrated){
                 range=SnapDistance.At(work,S.SnapMillimeters);calibrated=work;magnet.Clear();
             }
-            LastSnap=magnet.Resolve(raw,anchors,work,range,S.TouchEdges?0:S.Gap,S.Gap,
+            LastSnap=magnet.Resolve(raw,anchors,work,range,S.TouchEdges?0:S.Gap,0,
                 !bypass&&S.Snap&&origins.Count==1);
             // A title already docked on both axes must move when pulled.
             // Resume ordinary attraction once the pointer exits the starting area.

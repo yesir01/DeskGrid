@@ -85,7 +85,7 @@ partial class GroupView:Border {
     // A directory rescan can return identical items. Invalidate icon requests
     // only when the actual tiles change, or when this view leaves the board.
     internal void Retire(){
-        board.Compositor.Forget(this);Journal.Count("GroupView.Retire");
+        ReleaseHandoff();board.Compositor.Forget(this);Journal.Count("GroupView.Retire");
         EndBand(false);StopRoll();ReleasePane();CancelHoverClose();version++;iconVersion++;
         if(delay!=null)delay.Stop();
     }
@@ -211,13 +211,14 @@ partial class GroupView:Border {
         var header=new Border{Height=38,Background=UI.Paint(b.Light?"#FFFFFF":"#050D21",b.Glass?.115:.20),CornerRadius=new CornerRadius(b.Radius,b.Radius,0,0)};
         count=UI.Text("",11,dim);count.Opacity=.86;
         var actions=UI.Row(count.Margin(5,0,4),UI.Icon("\uE721","搜索  Ctrl+F",()=>Search(search.Visibility!=Visibility.Visible),color,26),
+            UI.Icon("\uE72C",Portal?"刷新文件夹":"刷新分组",RefreshGroup,color,26),
             UI.Icon(b.Fold||Hover?"\uE70D":"\uE70E","展开或收起",Fold,color,26),
             UI.Icon("\uE712","分组菜单",Menu,color,27)).Margin(0,0,6);
         actions.Cursor=Cursors.Arrow;
         var tabs=UI.Row();
         foreach(Shelf t in b.Tabs){
             bool active=tab==t;
-            var title=UI.Text(t.Name,13,active?color:dim,active);title.MaxWidth=Math.Max(60,Math.Min(b.W-164,b.Tabs.Count>1?125:440));
+            var title=UI.Text(t.Name,13,active?color:dim,active);title.MaxWidth=Math.Max(60,Math.Min(b.W-190,b.Tabs.Count>1?125:440));
             titleLabels.Add(title);
             var mark=new Border{Width=4,Height=13,CornerRadius=new CornerRadius(2),Background=UI.Paint(t.Color!=""?t.Color:(b.Light?"#5059C9":"#BBD4FF"))}.Margin(0,0,7);
             var label=new Border{Child=UI.Row(mark,title),Background=active&&b.Tabs.Count>1?UI.Paint("#FFFFFF",.16):Brushes.Transparent,CornerRadius=new CornerRadius(6),
@@ -401,6 +402,9 @@ partial class GroupView:Border {
     }
     void UpdateCount(){
         count.Text=shown.Count.ToString()+(app.S.DeepSearch&&Portal&&shown.Count>=1000?"+":"");
+    }
+    void RefreshGroup(){
+        if(Portal)Refresh();else app.Scan();
     }
     public void Refresh(){
         if(rendered||count==null)UpdateMaterial();

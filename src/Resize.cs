@@ -27,18 +27,18 @@ partial class Board {
     }
     internal void SnapHeight(Box b,Rect work,bool enabled){
         if(!enabled)return;
-        double bottom=b.Y+b.H,delta=9;
+        double bottom=b.Y+b.H,limit=SnapDistance.At(work,S.SnapMillimeters).Y,delta=double.PositiveInfinity;
         Action<double> offer=value=>{
             if(Math.Abs(value-bottom)<Math.Abs(delta)&&value>=b.Y+154&&value<=work.Bottom)delta=value-bottom;
         };
-        offer(work.Bottom-S.Gap);
+        offer(work.Bottom);
         foreach(var view in Layer.Children.OfType<GroupView>().Where(v=>v.Group!=b)){
             Rect other=view.OnScreen;
             if(other.Left<b.X+b.W&&other.Right>b.X){
                 offer(other.Top-(S.TouchEdges?0:S.Gap));offer(other.Bottom);
             }
         }
-        if(Math.Abs(delta)<9)b.H+=delta;
+        if(Math.Abs(delta)<=limit)b.H+=delta;
     }
 }
 
@@ -98,7 +98,7 @@ partial class GroupView {
         double raw=startFrame.Width+(leftEdge?-distance.X:distance.X);
         var s=app.S;
         WidthSnap=widthMagnet.Resolve(raw,startFrame,leftEdge,targets,resizeWork,widthReach,
-            s.TouchEdges?0:s.Gap,s.Gap,s.Snap&&!bypass&&Math.Abs(distance.X)>.01);
+            s.TouchEdges?0:s.Gap,0,s.Snap&&!bypass&&Math.Abs(distance.X)>.01);
         b.X=leftEdge?startFrame.Right-WidthSnap.Width:startFrame.Left;
         b.W=WidthSnap.Width;
         if(cornerGrip&&!Hover&&!Folded)
@@ -109,7 +109,7 @@ partial class GroupView {
     void ApplyResize(){
         Width=b.W;Canvas.SetLeft(this,b.X-board.Bounds.X);
         UpdateTiles();
-        foreach(var label in titleLabels)label.MaxWidth=Math.Max(60,Math.Min(b.W-164,b.Tabs.Count>1?125:440));
+        foreach(var label in titleLabels)label.MaxWidth=Math.Max(60,Math.Min(b.W-190,b.Tabs.Count>1?125:440));
         if(Hover&&expanded){FitContents();TitleLayout();}
         else if(!Folded)Height=b.H;
         Canvas.SetTop(this,ScreenTop-board.Bounds.Y);UpdateMaterial();

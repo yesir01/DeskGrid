@@ -21,7 +21,7 @@ partial class GroupView {
         var s=app.S;
         string label=s.RevealMode==0?"点击查看":s.RevealMode==1?"悬停查看":"私密分组";
         var title=UI.Text(s.HideTitle?label:tab.Name,13,dim,true);
-        var head=UI.Dock(UI.Glyph("\uE72E",14,dim).Margin(12,0,9),title,UI.Icon("\uE713","隐私设置",()=>app.Show(3),dim)).Margin(0,0,6);head.Height=38;
+        var head=UI.Dock(UI.Glyph("\uE72E",14,dim).Margin(12,0,9),title,UI.Icon("\uE713","隐私设置",()=>Editor.Privacy(app),dim)).Margin(0,0,6);head.Height=38;
         var masked=new WrapPanel{Margin=new Thickness(7,4,7,5),ClipToBounds=true};
         Child=UI.Column(head,masked);Cursor=Cursors.Hand;
         MouseLeftButtonDown+=delegate(object o,MouseButtonEventArgs e){if(!e.Handled){e.Handled=true;board.Reveal();}};
@@ -29,7 +29,7 @@ partial class GroupView {
             e.Handled=true;if(NativeClick){board.NativeDesktop();return;}
             var m=UI.Menu();
             UI.Item(m,"此分组单独遮罩",delegate{b.Private=!b.Private;app.Changed();},b.Private);
-            UI.Item(m,"全局隐私模式",app.Privacy,s.Private);UI.Item(m,"打开设置",()=>app.Show(3));m.IsOpen=true;
+            UI.Item(m,"全局隐私模式",app.Privacy,s.Private);UI.Item(m,"隐私设置",()=>Editor.Privacy(app));m.IsOpen=true;
         };
         if(s.RevealMode==1){
             var timer=UI.Timer(240,delegate{});
@@ -307,6 +307,8 @@ partial class GroupView {
         if(Hover)HoverSettings.AddMenu(m,app,b);
         UI.Item(m,"锁定位置与大小",delegate{b.Locked=!b.Locked;app.Changed();},b.Locked);
         var view=UI.Item(m,"显示选项");
+        UI.Item(view,"全局隐私模式",app.Privacy,app.S.Private);
+        UI.Item(view,"隐私设置",()=>Editor.Privacy(app));
         UI.Item(view,"平时隐藏标题栏（移入显示）",delegate{b.AutoHeader=!b.AutoHeader;app.Changed();},b.AutoHeader);
         UI.Item(view,"列表视图",delegate{b.List=!b.List;app.Changed();},b.List);
         UI.Item(view,"此分组单独遮罩",delegate{b.Private=!b.Private;board.Revealed=false;board.RevealOne=null;app.Changed();},b.Private);
@@ -320,7 +322,7 @@ partial class GroupView {
             },!b.Sticky&&b.Page==page.Id);
         }
         UI.Sep(m);
-        if(Portal)UI.Item(m,"刷新文件夹",Refresh,null,"\uE72C");
+        UI.Item(m,Portal?"刷新文件夹":"刷新分组",RefreshGroup,null,"\uE72C");
         UI.Item(m,b.Tabs.Count>1?"移除此标签…":"移除此分组…",()=>app.Delete(b,tab));return m;
     }
 }

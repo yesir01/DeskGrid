@@ -30,9 +30,17 @@ static partial class Verification {
         h.Bind();d.Chosen.Clear();d.Render();Drain(90);
         Func<GroupView> find=()=>d.Layer.Children.OfType<GroupView>().First(view=>view.Group==first);
         var v=find();
+        Check(v.BuildGroupMenu().Items.OfType<MenuItem>().Any(i=>object.Equals(i.Header,"刷新分组")),"group refresh command");
+        var refreshButton=Descend<Button>(v).First(q=>object.Equals(q.ToolTip,"刷新分组"));
+        Click(refreshButton);Drain(100);v=find();
         Action enter=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
         Action exit=()=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
         enter();Check(v.HoverOpen&&v.InTransition&&GroupView.RollMs==345,"hover starts 345 ms opening transition");
+        bool native=v.Composing,sawHandoff=false;
+        EventHandler observe=delegate{
+            if(v.HandingOff&&v.Opacity==1&&!v.InTransition&&v.Clip==null)sawHandoff=true;
+        };
+        System.Windows.Media.CompositionTarget.Rendering+=observe;
         var originalCache=v.CacheMode;
         Journal.Info("Verify","原生合成="+v.Composing);
         Check(!Program.SoftwareOnly||!v.Composing,"software override skips the native compositor");
@@ -45,6 +53,8 @@ static partial class Verification {
         Drain(115);
         Check(v.VisiblePaneHeight>Box.HeaderHeight&&v.VisiblePaneHeight<v.Height,"opening reveals a partial frame while keeping content at full size");
         Drain(420);
+        System.Windows.Media.CompositionTarget.Rendering-=observe;
+        Check(sawHandoff==native&&!v.HandingOff,"live pane is restored before the compositor releases the final frame");
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.Height>Box.HeaderHeight,"opening completes at full height");
         Check(!v.Composing&&v.Opacity==1&&v.CacheMode==null,"idle open pane restores WPF and releases all surfaces");
         exit();originalCache=v.CacheMode;Check(!v.HoverOpen&&v.InTransition,"zero delay starts closing transition before MouseLeave returns");
@@ -65,6 +75,19 @@ static partial class Verification {
         Check(!v.FinishStalledRoll(1)&&v.FinishStalledRoll(3)&&v.HoverOpen&&v.Clip==null&&v.CacheMode==null,"stalled opening settles without clipping");
         exit();
         Check(v.FinishStalledRoll(3)&&!v.HoverOpen&&v.Height==Box.HeaderHeight&&v.CacheMode==null,"stalled closing releases surface");
+        if(native){
+            enter();
+            EventHandler interrupt=null;bool restarted=false;
+            interrupt=delegate{
+                if(!v.HandingOff)return;
+                System.Windows.Media.CompositionTarget.Rendering-=interrupt;
+                exit();restarted=!v.HandingOff&&!v.HoverOpen&&v.InTransition;
+            };
+            System.Windows.Media.CompositionTarget.Rendering+=interrupt;
+            Drain(950);
+            System.Windows.Media.CompositionTarget.Rendering-=interrupt;
+            Check(restarted&&!v.HandingOff&&!v.Composing&&v.Height==Box.HeaderHeight,"leaving during presentation cancels the old frame without disrupting the new close");
+        }
         enter();Drain(525);
         var chevron=Descend<Button>(v).First(k=>Convert.ToString(k.ToolTip)=="展开或收起");
         Click(chevron);Drain(525);
@@ -100,6 +123,7 @@ static partial class Verification {
         Check(!first.HoverCloseMs.HasValue&&v.Height>Box.HeaderHeight,"group can follow the global hover delay again");
         sample.AllHover=true;first.Hover=false;first.HoverCloseMs=155;
         Store.Save(sample,path);var saved=Store.Read(path);
+        Check(!saved.AllHover&&saved.Groups.All(q=>q.Hover),"legacy hover can be switched off individually");
         Check(saved.HoverCloseMs==900&&saved.Groups[0].HoverCloseMs==155&&saved.Groups[1].HoverCloseMs==null,"custom and inherited hover delays survive save and reload");
         d.Render();Drain(85);v=find();enter();exit();Drain(210);
         Check(!v.HoverOpen&&v.InTransition,"individual custom delay works under all-groups hover");
@@ -108,15 +132,10 @@ static partial class Verification {
         h.S=prior;h.Bind();d.Chosen.Clear();d.Render();Drain(90);
     }
     static void HoverControls(Center center,Hub h){
-        var field=Descend<TextBox>(center).First(q=>q.Name=="HoverCloseMs");
-        field.Text="1234";
-        Check(h.S.HoverCloseMs==1234,"global hover delay accepts exact millisecond input");
-        field.Text="-1";field.Text="60001";field.Text="abc";field.Text="";
-        Check(h.S.HoverCloseMs==1234,"invalid hover delay input cannot overwrite last valid value");
-        field.Text="60000";
-        Check(h.S.HoverCloseMs==60000,"global hover delay accepts upper limit");
-        Click(Descend<Button>(center).First(q=>object.Equals(q.Content,"恢复默认")));
-        Check(h.S.HoverCloseMs==0&&field.Text=="0","reset hover delay to immediate");
+        var boxes=Descend<CheckBox>(center).Select(q=>q.Content as string).ToList();
+        Check(!boxes.Intersect(new[]{"在文件夹入口中搜索子文件夹","全部分组在鼠标移开后收起","全局隐私模式","分组磁吸与对齐","启动时打开快速查看"}).Any(),"obsolete options removed");
+        Check(!Descend<TextBox>(center).Any(q=>q.Name=="HoverCloseMs"),"no global delay field");
+        Check(boxes.Contains("开机自启")&&boxes.Contains("锁定所有分组的位置和大小"),"other options preserved");
     }
 }
 }

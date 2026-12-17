@@ -10,6 +10,9 @@ namespace DeskGrid {
 static partial class Verification {
     static void MagnetChecks(Hub h){
         var work=new Rect(0,0,1600,1000);
+        var legacy=State.Initial(Win.Work);
+        legacy.Snap=false;legacy.TouchEdges=false;legacy.SnapMillimeters=20;legacy.Validate();
+        Check(legacy.Snap&&legacy.TouchEdges&&legacy.SnapMillimeters==2&&SnapDistance.Units(96,1,2)==7.56,"legacy snap choices become two millimeters with flush contact");
         var screenRange=SnapDistance.At(Win.Work,10);
         report.Add("Measured 10 mm at system scale "+Win.Scale+"   WPF "+screenRange.X+" x "+screenRange.Y+"   pixels "+Math.Round(screenRange.X*Win.Scale)+" x "+Math.Round(screenRange.Y*Win.Scale));
         Check(SnapDistance.Units(0,2,10)==37.8&&SnapDistance.Units(240,2,10)==47.24,"physical threshold conversion and missing-DPI fallback");
@@ -58,24 +61,26 @@ static partial class Verification {
         d.BeginMove(lower);
         Check(lowerView.Height==40&&upperView.Height==40,"starting a move freezes auto-roll groups as title bars");
         d.MovingBy(new Vector(6,-7),false);
+        Check(lower.Y==originY+73.5,"outside two millimeters a drag stays free");
+        d.MovingBy(new Vector(2,-39),false);
         Check(lower.Y==first.Y+40&&lower.X==first.X&&lowerView.OnScreen.Top==upperView.OnScreen.Bottom,"live drag joins 421-wide headers at 40.5 initial separation");
         Check(d.Layer.Children.OfType<Line>().Any(line=>!line.IsHitTestVisible),"snap guide is visible but never consumes input");
-        d.MovingBy(new Vector(6,-7),true);
-        Check(lower.X==originX+6&&lower.Y==originY+73.5&&!d.Layer.Children.OfType<Line>().Any(),"Alt releases snapping without stale guides");
-        d.MovingBy(new Vector(6,-7),false);
+        d.MovingBy(new Vector(2,-39),true);
+        Check(lower.X==originX+2&&lower.Y==originY+41.5&&!d.Layer.Children.OfType<Line>().Any(),"Alt releases snapping without stale guides");
+        d.MovingBy(new Vector(2,-39),false);
         Drain(80);RenderGlass(d,"magnet");
         d.FinishMove(lower);Drain(80);
         Check(lower.Y==first.Y+40&&lower.H==321&&first.H==483&&locked.Y==originY+162&&!d.Layer.Children.OfType<Line>().Any(),"release preserves contact, expanded dimensions and locked anchor");
         string path=Path.Combine(Root,"magnet.json");Store.Save(h.S,path);
         var saved=Store.Read(path);
-        Check(saved.Groups.Last().Y==first.Y+40&&saved.SnapMillimeters==10&&saved.TouchEdges,"contact and defaults persist after restart");
+        Check(saved.Groups.Last().Y==first.Y+40&&saved.SnapMillimeters==2&&saved.TouchEdges,"contact and defaults persist after restart");
         var contact=new Point(lower.X,lower.Y);
         d.BeginMove(lower);
         d.MovingBy(new Vector(-9,0),false);
         Check(lower.X==contact.X-9&&lower.Y==contact.Y,"short sideways drag moves a docked header without losing vertical contact");
         d.MovingBy(new Vector(0,10),false);
         Check(lower.Y==contact.Y+10&&lower.X==contact.X,"pulling away from a flush neighbor breaks the initial magnetic hold");
-        d.MovingBy(new Vector(-90,0),false);d.MovingBy(new Vector(-6,0),false);
+        d.MovingBy(new Vector(-90,0),false);d.MovingBy(new Vector(-2,0),false);
         Check(lower.X==contact.X&&lower.Y==contact.Y,"returning from outside the magnetic range can snap back");
         d.AbortMove();
         d.BeginMove(locked);Check(!d.DraggingGroups,"locked neighbor cannot start a drag");
@@ -91,7 +96,7 @@ static partial class Verification {
         Check(lower.Y==first.Y+46,"global hover uses title bounds and custom spacing");
         sample.AllHover=false;first.Fold=true;lower.Fold=true;sample.TouchEdges=true;
         first.Y=Win.Work.Bottom-80;lower.Y=Win.Work.Bottom-135;
-        d.Render();d.BeginMove(lower);d.MovingBy(new Vector(0,103),false);d.FinishMove(lower);
+        d.Render();d.BeginMove(lower);d.MovingBy(new Vector(0,95),false);d.FinishMove(lower);
         Check(lower.Y==Win.Work.Bottom-40&&find(lower).OnScreen.Bottom==Win.Work.Bottom,"collapsed groups can stack against work-area bottom without moving over taskbar");
         lower.Fold=false;lower.Hover=true;d.Render();Drain(70);
         var v=find(lower);

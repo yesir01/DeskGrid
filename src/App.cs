@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.3.5";
+    internal const string ReleaseVersion="2.3.6";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -168,7 +168,7 @@ partial class Hub {
     Forms.NotifyIcon tray;
     DispatcherTimer save,refresh,tick;
     HwndSource messages;
-    bool busy,rerun,startPeek,autoKnown,autoEnabled,scanFailed;
+    bool busy,rerun,autoKnown,autoEnabled,scanFailed;
     internal bool DirectEnabled{get{return Win.CanKeep(Win.DirectDesktop,autoEnabled,true,Running&&Status=="");}}
     public void UpdateLogin(){
         autoEnabled=Win.ConfirmedLogin();
@@ -221,7 +221,7 @@ partial class Hub {
         ObserveScan(initial);
         tick.Start();
         if(first){if(!Program.Test){Win.NativeIcons(false);LoginFrame.Forget();}Show(0);}
-        else{startPeek=S.StartPeek;ApplyDesktop();}
+        else ApplyDesktop();
         // Paint the saved layout before starting the shell integrations and
         // disk watchers. A slow desktop directory must never block the board.
         UI.Later(delegate{
@@ -286,7 +286,7 @@ partial class Hub {
         Desk.Position();Desk.Render();
         if(!Desk.IsVisible)Desk.Show();
         Desk.Area.Apply(Desk.Handle);
-        Desk.Lower();Hotkeys();if(startPeek){startPeek=false;Desk.Peek(true);}
+        Desk.Lower();Hotkeys();
         UI.Later(SyncNativeIcons);
         if(Settings!=null)Settings.Rebuild();
     }

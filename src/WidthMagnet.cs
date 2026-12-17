@@ -48,7 +48,7 @@ sealed class WidthMagnet {
             }
         }
         double wall=left?work.Left+margin:work.Right-margin;
-        Offer(ref result,Rect.Empty,wall,sign*(wall-fixedX),raw,max,9,0,false);
+        Offer(ref result,Rect.Empty,wall,sign*(wall-fixedX),raw,max,reach,0,false);
         return last=result;
     }
 }

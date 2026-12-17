@@ -117,8 +117,8 @@ public class State {
     const int DisplayLimit=16;
     string displayKey;
     public List<Rule> Rules=new List<Rule>();
-    public bool Private,Quick=true,Snap=true,Lock,Hotkeys=true,Single,ShowExt=true,AllHover,StartPeek;
-    public int Gap=12,SnapMillimeters=10;
+    public bool Private,Quick=true,Snap=true,Lock,Hotkeys=true,Single,ShowExt=true,AllHover;
+    public int Gap=12,SnapMillimeters=2;
     public int HoverCloseMs=0;
     public const int MaxHoverCloseMs=60000;
     public bool TouchEdges=true;
@@ -337,7 +337,7 @@ public class State {
         if(!HideTitle&&!HidePicture&&!HideName)HideName=true;
         RevealMode=Math.Max(0,Math.Min(2,RevealMode));
         HoverCloseMs=Math.Max(0,Math.Min(MaxHoverCloseMs,HoverCloseMs));
-        if(SnapMillimeters!=5&&SnapMillimeters!=10&&SnapMillimeters!=15&&SnapMillimeters!=20)SnapMillimeters=10;
+        Snap=true;TouchEdges=true;SnapMillimeters=2;
         Gap=Math.Max(4,Math.Min(32,Gap));Repair();
     }
     public static bool IsColor(string hex){return hex!=null&&Regex.IsMatch(hex,"^#[0-9a-fA-F]{6}$");}
@@ -357,7 +357,12 @@ public static class Store {
     static JavaScriptSerializer Json(){return new JavaScriptSerializer{MaxJsonLength=16777216};}
     public static State Read(string path){
         if(new FileInfo(path).Length>16777216)throw new InvalidDataException("布局文件过大");
-        State s=Json().Deserialize<State>(File.ReadAllText(path));s.Validate();return s;
+        State s=Json().Deserialize<State>(File.ReadAllText(path));s.Validate();
+        if(s.AllHover){
+            foreach(var group in s.Groups)group.Hover=true;
+            s.AllHover=false;
+        }
+        return s;
     }
     public static State Copy(State s){return Json().Deserialize<State>(Json().Serialize(s));}
     public static void Save(State s,string path){

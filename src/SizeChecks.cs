@@ -95,14 +95,14 @@ static partial class Verification {
         Check(grips.Length==2&&!Descend<Thumb>(d.Layer.Children.OfType<GroupView>().First(q=>q.Group==upper)).Any(x=>x.Cursor==Cursors.SizeWE),"resize grips on both edges respect lock");
         var right=grips.Single(x=>x.HorizontalAlignment==HorizontalAlignment.Right);
         right.RaiseEvent(new DragStartedEventArgs(0,0){RoutedEvent=Thumb.DragStartedEvent});
-        v.ResizeBy(new Vector(80,0),false);Drain(65);
+        v.ResizeBy(new Vector(87,0),false);Drain(65);
         Check(v.WidthSnap.Snapped&&v.WidthSnap.Equal&&v.Width==upper.W&&v.OnScreen.Right==upper.X+upper.W&&lower.H==483,"live equal width with a locked, stacked title");
         Check(v.Height==232&&LastRowFits(v,10),"width reflow removes two rows immediately");
         Check(d.Layer.Children.OfType<Line>().Count(x=>!x.IsHitTestVisible)==2,"width guides mark both sources without blocking input");
         RenderGlass(d,"width-fit");
-        v.ChangeBypass(true);Drain(40);Check(lower.W==412&&!d.Layer.Children.OfType<Line>().Any(),"Alt frees width during resize");
+        v.ChangeBypass(true);Drain(40);Check(lower.W==419&&!d.Layer.Children.OfType<Line>().Any(),"Alt frees width during resize");
         v.ChangeBypass(false);Check(lower.W==421,"width snap returns without accumulating pointer drift");
-        right.RaiseEvent(new DragCompletedEventArgs(80,0,false){RoutedEvent=Thumb.DragCompletedEvent});
+        right.RaiseEvent(new DragCompletedEventArgs(87,0,false){RoutedEvent=Thumb.DragCompletedEvent});
         Check(lower.W==421&&!d.Moving&&d.Sizing==null&&!d.Layer.Children.OfType<Line>().Any(),"release commits width and removes guides");
         string path=Path.Combine(Root,"resize.json");Store.Save(state,path);
         var restored=Store.Read(path).Groups[1];
@@ -110,7 +110,7 @@ static partial class Verification {
         lower.X=upper.X+89;lower.W=332;open();
         var left=Descend<Thumb>(v).First(x=>x.Width==6&&x.HorizontalAlignment==HorizontalAlignment.Left);
         left.RaiseEvent(new DragStartedEventArgs(0,0){RoutedEvent=Thumb.DragStartedEvent});
-        v.ResizeBy(new Vector(-77,0),false);
+        v.ResizeBy(new Vector(-87,0),false);
         Check(lower.X==upper.X&&lower.W==421&&lower.X+lower.W==upper.X+upper.W,"left resize aligns both edges with the neighbor");
         v.CancelResize();
         Check(lower.X==upper.X+89&&lower.W==332&&lower.H==483&&!d.Moving&&!d.Layer.Children.OfType<Line>().Any(),"cancel resize restores original geometry and clears guides");
@@ -121,7 +121,7 @@ static partial class Verification {
         v.ResizeBy(new Vector(77,-80),false);Drain(40);
         Check(lower.W==409&&lower.H==403&&!v.WidthSnap.Snapped,"disabled snap preserves free corner resize");
         v.CancelResize();state.Snap=true;
-        v.BeginResize(corner,false,true);v.ResizeBy(new Vector(77,-81),false);
+        v.BeginResize(corner,false,true);v.ResizeBy(new Vector(87,-81),false);
         Check(lower.W==421&&lower.H==402&&v.WidthSnap.Snapped,"corner resize combines live width snap with manual height");
         v.CancelResize();
         lower.W=421;lower.Hover=true;lower.Tab.Folder=portal;open();Drain(240);

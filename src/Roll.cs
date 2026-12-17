@@ -28,6 +28,7 @@ partial class GroupView {
                 if(!Composing)return;
                 bool open=expanded;
                 Journal.Rate("native.done."+b.Id,400,"DComp",LogName+" 合成结束 "+(RollSeconds*1000).ToString("0")+"ms");
+                if(open)BeginHandoff();
                 StopRoll();
                 if(!open)Expand(false);else if(refitPending)RefreshFit();
             });
@@ -35,6 +36,55 @@ partial class GroupView {
         }catch(Exception ex){
             EndComposition();board.CompositionFailed=true;Journal.Error("DComp",ex);return false;
         }
+    }
+    IntPtr pendingVisual;
+    System.Windows.Threading.DispatcherTimer handoffTimeout;
+    TimeSpan? submittedAt;
+    internal bool HandingOff{get{return pendingVisual!=IntPtr.Zero;}}
+    void BeginHandoff(){
+        if(!Composing)return;
+        // Restore the live controls now. Keep the final native image until
+        // WPF has had a chance to submit the new frame to its render thread.
+        pendingVisual=nativeVisual;nativeVisual=IntPtr.Zero;
+        Opacity=1;submittedAt=null;
+        CompositionTarget.Rendering+=PresentLiveView;
+        handoffTimeout=UI.Timer(250,ReleaseHandoff);
+        handoffTimeout.Start();
+    }
+    void PresentLiveView(object sender,EventArgs args){
+        var time=((RenderingEventArgs)args).RenderingTime;
+        if(submittedAt.HasValue){
+            if(submittedAt.Value!=time)ReleaseHandoff();
+            return;
+        }
+        submittedAt=time;
+        var token=handoffTimeout;
+        // Rendering fires before WPF submits the batch. Loaded runs after it.
+        // Use the Framework render fence when available to avoid drawing two
+        // translucent panes together. Otherwise retain the next-frame fallback.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(delegate{
+            if(token!=handoffTimeout||!CompleteLiveFrame())return;
+            ReleaseHandoff();
+        }));
+    }
+    static bool fenceUnavailable;
+    bool CompleteLiveFrame(){
+        if(fenceUnavailable)return false;
+        try{
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public;
+            var type=typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext",true);
+            var ctx=type.GetMethod("From",flags|System.Reflection.BindingFlags.Static).Invoke(null,new object[]{Dispatcher});
+            type.GetMethod("CompleteRender",flags|System.Reflection.BindingFlags.Instance).Invoke(ctx,null);
+            return true;
+        }catch(Exception ex){
+            fenceUnavailable=true;Journal.Error("DComp.Fence",ex);return false;
+        }
+    }
+    void ReleaseHandoff(){
+        if(!HandingOff)return;
+        CompositionTarget.Rendering-=PresentLiveView;
+        handoffTimeout.Stop();handoffTimeout=null;
+        board.Compositor.Remove(ref pendingVisual);
     }
     void EndComposition(){
         if(finish!=null){finish.Stop();finish=null;}
@@ -120,6 +170,7 @@ partial class GroupView {
     }
     void Roll(bool open){
         if(open==expanded)return;
+        ReleaseHandoff();
         bool reverse=InTransition;
         double start=VisiblePaneHeight;
         StopRoll(reverse);
