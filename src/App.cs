@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.3.9";
+    internal const string ReleaseVersion="2.4.0";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -53,8 +53,8 @@ static class Program {
             using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid."+(Test?Guid.NewGuid().ToString():"Show.v1"),out first)){
                 if(!first){if(SignalSettings(Login))signal.Set();return 0;}
                 SoftwareOnly=File.Exists(Path.Combine(Store.Home,"software.txt"));
-                // Keep the full desktop software-backed. Only local animation surfaces go to DWM.
-                if(SoftwareOnly||!File.Exists(Path.Combine(Store.Home,"hardware.txt")))
+                // On tier 2, let WPF composite overlapping panes on the GPU.
+                if(SoftwareOnly||((System.Windows.Media.RenderCapability.Tier>>16)<2&&!File.Exists(Path.Combine(Store.Home,"hardware.txt"))))
                     System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
                 try{StartJournal();}catch{} // Diagnostics are optional even during startup.
                 if(!Test){

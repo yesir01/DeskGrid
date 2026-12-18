@@ -53,7 +53,7 @@ sealed class PaneCompositor : IDisposable {
         if(i>=0)Evict(i);
     }
     readonly DispatcherTimer idle;
-    internal PaneCompositor(){idle=UI.Timer(8000,Dispose);}
+    internal PaneCompositor(){idle=UI.Timer(60000,Dispose);}
     internal void Warm(IntPtr hwnd){
         if(hwnd==IntPtr.Zero||device!=IntPtr.Zero||Program.SoftwareOnly)return;
         try{Init(hwnd);idle.Start();}
@@ -108,14 +108,25 @@ sealed class PaneCompositor : IDisposable {
     internal void HandOff(GroupView view){returning.Add(view);ScheduleCommit();}
     internal void CancelHandoff(GroupView view){returning.Remove(view);}
     bool scheduled;
-    internal bool Aligned;
+    internal bool Exchange;
+    internal bool CanPrepare{get{return active==0&&!scheduled&&batch==null&&recent.Count<8;}}
+    // A visible native pane reversing direction has no live pixels to swap.
+    // Replace only its clip and texture without waiting for the desktop.
+    internal bool TryReverse(IntPtr visual){
+        if(Exchange||batch!=null||!scheduled||returning.Count!=0||starting.Count!=1||!starting.ContainsKey(visual))return false;
+        Commit();
+        CompositionTarget.Rendering-=QueueFrame;scheduled=false;
+        starting.Clear();
+        return true;
+    }
     void ScheduleCommit(){
         if(batch!=null||scheduled)return;
         scheduled=true;
         CompositionTarget.Rendering+=QueueFrame;
     }
     void QueueFrame(object sender,EventArgs args){
-        CompositionTarget.Rendering-=QueueFrame;scheduled=false;Aligned=false;
+        CompositionTarget.Rendering-=QueueFrame;scheduled=false;
+        Exchange=false;
         batch=Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Send,new Action(delegate{
             try{
                 if(returning.Count!=0){
@@ -166,28 +177,41 @@ sealed class PaneCompositor : IDisposable {
             }
         }finally{Marshal.FreeHGlobal(data);}
     }
-    internal IntPtr Show(IntPtr hwnd,GroupView view,Point pos,bool above,double from,double to,double seconds){
-        Init(hwnd);idle.Stop();
-        IntPtr visual=IntPtr.Zero,surface=IntPtr.Zero,clip=IntPtr.Zero,animation=IntPtr.Zero;
+    internal void Prepare(IntPtr hwnd,GroupView view){
+        if(!CanPrepare||CachedPixels+Math.Ceiling(view.Width*Win.Scale)*Math.Ceiling(view.Height*Win.Scale)>4000000)return;
+        Init(hwnd);
         try{
-            int w=(int)Math.Ceiling(view.Width*Win.Scale),h=(int)Math.Ceiling(view.Height*Win.Scale);
-            Ok(Method<Make>(device,7)(device,out visual));
+            Texture(view,(int)Math.Ceiling(view.Width*Win.Scale),(int)Math.Ceiling(view.Height*Win.Scale));
+            Commit();
+        }finally{if(active==0)idle.Start();}
+    }
+    IntPtr Texture(GroupView view,int w,int h){
+        IntPtr surface=IntPtr.Zero;
+        try{
             object stamp=view.SurfaceKey();
             int hit=recent.FindIndex(x=>x.View==view&&x.Key.Equals(stamp));
             if(hit>=0){
                 var item=recent[hit];recent.RemoveAt(hit);recent.Add(item);
-                Set(visual,15,item.Surface);Reused++;
-                Journal.Count("DComp.Reuse");
+                Reused++;
+                Journal.Count("DComp.Reuse");return item.Surface;
             }else{
                 Forget(view);
                 while(recent.Count>=8||CachedPixels+w*h>4000000)Evict(0);
                 Ok(Method<Surface>(device,8)(device,w,h,87,1,out surface));
                 Paint(surface,view,w,h);
-                Set(visual,15,surface);
                 recent.Add(new CachedPane{View=view,Key=stamp,Surface=surface,Pixels=w*h});
                 CachedPixels+=w*h;surface=IntPtr.Zero;
-                Journal.Count("DComp.Paint");
+                Journal.Count("DComp.Paint");return recent[recent.Count-1].Surface;
             }
+        }finally{Drop(ref surface);}
+    }
+    internal IntPtr Show(IntPtr hwnd,GroupView view,Point pos,bool above,double from,double to,double seconds){
+        Init(hwnd);idle.Stop();
+        IntPtr visual=IntPtr.Zero,clip=IntPtr.Zero,animation=IntPtr.Zero;
+        try{
+            int w=(int)Math.Ceiling(view.Width*Win.Scale),h=(int)Math.Ceiling(view.Height*Win.Scale);
+            Ok(Method<Make>(device,7)(device,out visual));
+            Set(visual,15,Texture(view,w,h));
             Number(visual,4,Program.Test?-10000:(float)Math.Round(pos.X*Win.Scale));
             Number(visual,6,(float)Math.Round(pos.Y*Win.Scale));
             Ok(Method<Make>(device,24)(device,out clip));
@@ -202,7 +226,7 @@ sealed class PaneCompositor : IDisposable {
             float start=(float)((above?view.Height-from:from)*h/view.Height);
             float end=(float)((above?view.Height-to:to)*h/view.Height);
             // Match GroupView.Progress so a reversal starts at the current edge.
-            double a=seconds*.18,d=seconds*.30,v=(end-start)/(.76*seconds);
+            double a=seconds*.04,d=seconds*.30,v=(end-start)/(.83*seconds);
             var segment=Method<Cubic>(animation,5);
             Ok(segment(animation,0,start,0,(float)(v/(2*a)),0));
             Ok(segment(animation,a,(float)(start+v*a/2),(float)v,0,0));
@@ -215,7 +239,7 @@ sealed class PaneCompositor : IDisposable {
             return visual;
         }catch{
             Drop(ref visual);if(active==0)Dispose();throw;
-        }finally{Drop(ref surface);Drop(ref clip);Drop(ref animation);}
+        }finally{Drop(ref clip);Drop(ref animation);}
     }
     internal void Remove(ref IntPtr visual,bool defer=false){
         if(visual==IntPtr.Zero)return;

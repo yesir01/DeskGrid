@@ -40,7 +40,7 @@ partial class GroupView {
     bool Compose(double start,double end,double ms,bool fresh){
         if(Program.SoftwareOnly||board.CompositionFailed||board.Handle==IntPtr.Zero||!IsLoaded||!CacheFits(Width,Height))return false;
         try{
-            UpdateLayout();
+            if(fresh||!IsArrangeValid)UpdateLayout();
             var pos=TranslatePoint(new Point(),board);
             nativeVisual=board.Compositor.Show(board.Handle,this,pos,opensAbove,start,end,ms/1000);
             if(fresh)AlignExchange();
@@ -68,6 +68,7 @@ partial class GroupView {
                 }
                 FinishComposition();
             });
+            if(!fresh&&board.Compositor.TryReverse(nativeVisual))NativeStarted(nativeVisual);
             Journal.Count("DComp.Start");return true;
         }catch(Exception ex){
             EndComposition();board.CompositionFailed=true;Journal.Error("DComp",ex);return false;
@@ -96,11 +97,11 @@ partial class GroupView {
     internal bool HandingOff{get{return pendingVisual!=IntPtr.Zero;}}
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]static extern int DwmFlush();
     void AlignExchange(){
-        if(board.Compositor.Aligned)return;
+        if(board.Compositor.Exchange)return;
         if(!board.Layer.IsArrangeValid)board.Layer.UpdateLayout();
         CompleteLiveFrame();
         DwmFlush();
-        board.Compositor.Aligned=true;
+        board.Compositor.Exchange=true;
     }
     void BeginHandoff(){
         if(!Composing)return;
@@ -154,7 +155,7 @@ partial class GroupView {
     internal static double StepMs(double ms){return Math.Max(0,Math.Min(ms,25));}
     internal static double Progress(double t){
         // A long constant-speed section keeps the peak edge velocity low.
-        const double a=.18,d=.30;
+        const double a=.04,d=.30;
         const double speed=1/(1-(a+d)/2);
         if(t<=0)return 0;
         if(t>=1)return 1;
@@ -187,6 +188,40 @@ partial class GroupView {
     static bool CacheFits(double width,double height){
         double x=width*Win.Scale,y=height*Win.Scale;
         return x>0&&y>0&&x<=4096&&y<=4096&&x*y<=2000000;
+    }
+    // Prepare expensive panes between input bursts. Restore the original
+    // layout in the same UI turn, before WPF can present the expanded tree.
+    bool previewQueued;
+    void QueuePreview(){
+        if(previewQueued)return;
+        previewQueued=true;
+        var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        timer.Interval=TimeSpan.FromMilliseconds(450);
+        timer.Tick+=delegate{
+            timer.Stop();previewQueued=false;
+            if(!IsLoaded||!IsVisible||!Folded||!Hover||expanded||InTransition||HandingOff||IsMouseOver||
+                board.Handle==IntPtr.Zero||board.CompositionFailed||board.Moving||blocked||
+                board.Covered(b)||drawn==0||!board.Compositor.CanPrepare||Program.SoftwareOnly||
+                System.Diagnostics.Stopwatch.GetTimestamp()-board.LastRoll<System.Diagnostics.Stopwatch.Frequency)return;
+            double height=Height;
+            var cache=CacheMode;
+            try{
+                expanded=true;
+                FitContents();
+                if(!CacheFits(Width,Height))return;
+                CacheMode=null;TitleLayout();UpdateMaterial();
+                var offset=VisualTreeHelper.GetOffset(this);
+                Measure(new Size(Width,Height));
+                Arrange(new Rect(offset.X,offset.Y,Width,Height));
+                board.Compositor.Prepare(board.Handle,this);
+            }catch(Exception ex){Journal.Error("DComp.Preview",ex);}
+            finally{
+                expanded=false;opensAbove=false;Height=height;
+                TitleLayout();UpdateMaterial();CacheMode=cache;
+                InvalidateMeasure();
+            }
+        };
+        timer.Start();
     }
     void CacheTitle(){
         if(Hover&&Folded&&!Program.SoftwareOnly&&Width*Height*Win.Scale*Win.Scale<=150000&&board.Layer.Children.Count<=12)CachePane();
@@ -233,6 +268,7 @@ partial class GroupView {
         // previous visual in the replacement commit, never ahead of it.
         ReleaseHandoff(true);
         bool reverse=InTransition;
+        bool nativeReverse=NativeRunning;
         double start=VisiblePaneHeight;
         StopRoll(reverse);
         // During a reversal the expanded geometry is still in place. Preserve
@@ -249,7 +285,7 @@ partial class GroupView {
         if(travel<.1){ReleasePane();if(!open)Expand(false);else if(refitPending)RefreshFit();return;}
         double ms=reverse?RollDuration(travel,Height-Box.HeaderHeight):RollMs;
         rollFrom=start;rollTo=end;durationMs=ms;
-        bool native=(open||!BehindOpenPane())&&Compose(start,end,ms,!reverse);
+        bool native=(open||!BehindOpenPane())&&Compose(start,end,ms,!nativeReverse);
         if(!native){CachePane();rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
         revealClip=new RectangleGeometry(Slice(native?Height:start),RollRadius,RollRadius);Clip=revealClip;
         Journal.Rate("roll."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+(reverse?"（中途反转）":"")+" 高度 "+

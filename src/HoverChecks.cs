@@ -20,6 +20,7 @@ static partial class Verification {
             previous=x;
         }
         Check(previous==1,"continuous roll with bounded edge velocity");
+        Check(GroupView.Progress(16.0/GroupView.RollMs)>.025,"first 16 ms reveal at least 2.5 percent of the pane");
         var prior=h.S;var d=h.Desk;var sample=State.Initial(Win.Work);
         var path=Path.Combine(Root,"hover.json");
         var json=new JavaScriptSerializer().Serialize(sample).Replace("\"HoverCloseMs\":0,","").Replace("\"HoverCloseMs\":null,","");
@@ -65,6 +66,7 @@ static partial class Verification {
         Check(middle>Box.HeaderHeight&&middle<v.Height,"closing reveals an intermediate frame");
         enter();Check(v.HoverOpen&&v.InTransition&&Math.Abs(v.VisiblePaneHeight-middle)<(v.Composing?12:2),"reversing a transition resumes at the visible height");
         Check(object.ReferenceEquals(v.CacheMode,originalCache),"reversal preserves the cached group surface");
+        Check(!native||v.NativeRunning,"native reversal commits before returning from the hover event");
         Drain(525);
         Check(!v.InTransition&&v.VisiblePaneHeight==v.Height&&v.HoverOpen,"old completion cannot close a reopened group");
         exit();Drain(135);

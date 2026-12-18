@@ -164,6 +164,17 @@ partial class GroupView:Border {
         dots=new System.Windows.Shapes.Path{Data=Geometry.Parse("M0,11 L11,0 M5,11 L11,5 M10,11 L11,10"),Stroke=UI.Paint(dim,.8),StrokeThickness=1.35,Width=13,Height=13,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,IsHitTestVisible=false}.Margin(0,0,5,5);
         AddGrips(all);
         TitleLayout();CacheTitle();
+        Loaded+=delegate{
+            if(Hover&&!Program.SoftwareOnly)QueuePreview();
+            if(!Hover&&!Folded&&!Program.SoftwareOnly&&CacheFits(Width,Height)&&CacheMode==null){
+                double pixels=Width*Height*Win.Scale*Win.Scale;
+                foreach(var child in board.Layer.Children){
+                    var other=child as GroupView;
+                    if(other!=null&&other.CacheMode!=null&&!other.Hover)pixels+=other.Width*other.Height*Win.Scale*Win.Scale;
+                }
+                if(pixels<=2000000)CacheMode=new BitmapCache(1){SnapsToDevicePixels=true};
+            }
+        };
 
         MouseRightButtonUp+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){e.Handled=true;if(NativeClick)NativeMenu(null);else Menu();}};
         MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){Focus();ClearSelection();e.Handled=true;}};
