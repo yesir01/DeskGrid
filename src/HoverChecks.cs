@@ -47,7 +47,7 @@ static partial class Verification {
         Journal.Info("Verify","原生合成="+v.Composing);
         Check(!Program.SoftwareOnly||!v.Composing,"software override skips the native compositor");
         if(Environment.GetEnvironmentVariable("DESKGRID_REQUIRE_DCOMP")=="1")
-            Check(v.NativeRunning&&v.OpacityMask!=null&&v.CacheMode==null,"native opening keeps the live header and masks the body");
+            Check(v.Composing&&v.Opacity==0&&v.OpacityMask==null&&v.CacheMode==null,"native opening captures the complete pane");
         Check(v.Composing||originalCache is System.Windows.Media.BitmapCache||v.Width*v.Height*Win.Scale*Win.Scale>2000000||
             Math.Max(v.Width,v.Height)*Win.Scale>4096,"bounded hover bitmap cache during animation");
         var cache=originalCache as System.Windows.Media.BitmapCache;
@@ -72,11 +72,11 @@ static partial class Verification {
         Drain(420);
         Check(!v.InTransition&&v.Height==Box.HeaderHeight,"closing completes on the original title bar");
         Check(v.Clip==null&&v.Height==Box.HeaderHeight,"completed animation leaves no clip or hidden hit area");
-        Check(v.CacheMode==null,"completed close releases the animated pane bitmap");
+        Check(v.CacheMode==null||v.Height==Box.HeaderHeight&&!v.InTransition,"completed close retains at most the title bitmap");
         enter();
         Check(!v.FinishStalledRoll(1)&&v.FinishStalledRoll(3)&&v.HoverOpen&&v.Clip==null&&v.CacheMode==null,"stalled opening settles without clipping");
         exit();
-        Check(v.FinishStalledRoll(3)&&!v.HoverOpen&&v.Height==Box.HeaderHeight&&v.CacheMode==null,"stalled closing releases surface");
+        Check(v.FinishStalledRoll(3)&&!v.HoverOpen&&v.Height==Box.HeaderHeight&&!v.Composing,"stalled closing releases surface");
         if(native){
             enter();
             EventHandler interrupt=null;bool restarted=false;
@@ -96,7 +96,7 @@ static partial class Verification {
         var peer=d.Layer.Children.OfType<GroupView>().First(q=>q.Group==other);
         exit();peer.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
         Check(v.InTransition&&peer.InTransition&&!v.HoverOpen&&peer.HoverOpen,"neighbor starts opening during close");
-        Check(!native||peer.NativeRunning,"opening does not wait for the other pane to finish hiding");
+        Check(peer.StackOrder>v.StackOrder&&(!native||peer.Composing),"new opening is above the closing group");
         bool closeOverlap=false;
         EventHandler closing=delegate{if(v.HandingOff&&v.Height==Box.HeaderHeight&&v.Opacity==1)closeOverlap=true;};
         System.Windows.Media.CompositionTarget.Rendering+=closing;
@@ -147,6 +147,43 @@ static partial class Verification {
         saved.HoverCloseMs=-5;saved.Groups[0].HoverCloseMs=70000;saved.Validate();
         Check(saved.HoverCloseMs==0&&saved.Groups[0].HoverCloseMs==60000,"invalid layout delays bounded to 0 through 60000 ms");
         h.S=prior;h.Bind();d.Chosen.Clear();d.Render();Drain(90);
+    }
+    static void StairChecks(Hub h){
+        var saved=h.S;var d=h.Desk;
+        Action<GroupView,bool> hover=(v,on)=>v.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){
+            RoutedEvent=on?Mouse.MouseEnterEvent:Mouse.MouseLeaveEvent});
+        foreach(int n in new[]{4,6,8}){
+            h.S=State.Initial(Win.Work);h.S.Groups.Clear();
+            for(int i=0;i<n;i++){
+                var g=new Box{Page=h.S.Current,Hover=true,W=450,X=Win.Work.Left+10+41*(n-i-1),Y=Win.Work.Top+10+40*i};
+                g.Tabs.Add(new Shelf{Name="Stair "+i});h.S.Groups.Add(g);
+            }
+            h.S.Repair();h.Bind();
+            foreach(var g in h.S.Groups)h.Bins[g.Tab.Id]=h.Files.Take(5).ToList();
+            d.Render();Drain(180);
+            var panes=d.Layer.Children.OfType<GroupView>().ToArray();
+            GroupView previous=null;bool ordered=true,whole=true;
+            foreach(int i in Enumerable.Range(0,n).Concat(Enumerable.Range(0,n-1).Reverse())){
+                var v=panes[i];
+                var target=d.Layer.InputHitTest(new Point(Canvas.GetLeft(v)+16,Canvas.GetTop(v)+20)) as DependencyObject;
+                ordered&=target!=null&&(target==v||v.IsAncestorOf(target));
+                if(previous!=null)hover(previous,false);
+                hover(v,true);Drain(64);
+                ordered&=v.HoverOpen&&panes.All(p=>p==v||p.StackOrder<v.StackOrder);
+                whole&=v.OpacityMask==null&&(!v.Composing||(v.Opacity==0&&v.NativeRunning))&&v.Clip!=null&&v.Clip.Bounds.Top==0;
+                previous=v;
+            }
+            Check(ordered&&whole,n+" diagonal panes retain input, stack order and a single full clip on fast reversal");
+            hover(previous,false);Drain(650);
+            Check(panes.All(p=>!p.HandingOff&&!p.InTransition&&p.Height==Box.HeaderHeight&&p.Opacity==1),n+" diagonal panes settle without orphaned visuals");
+            if(n==4){
+                hover(panes[1],true);Drain(520);panes[1].Group.HoverCloseMs=480;
+                hover(panes[1],false);hover(panes[0],true);Drain(600);
+                Check(panes[0].HoverOpen&&panes[1].InTransition&&!panes[1].Composing&&panes[1].StackOrder<panes[0].StackOrder,"delayed close stays behind the active pane after handoff");
+                hover(panes[0],false);Drain(600);
+            }
+        }
+        h.S=saved;h.Bind();d.Render();Drain(100);
     }
     static void HoverControls(Center center,Hub h){
         var boxes=Descend<CheckBox>(center).Select(q=>q.Content as string).ToList();

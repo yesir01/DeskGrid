@@ -16,6 +16,7 @@ using System.Runtime.InteropServices;
 
 namespace DeskGrid {
 partial class Board:Window {
+    internal long LastRoll;
     internal Hub App;
     public State S{get{return App.S;}}
     public bool IsPeek,Hidden,Drawing,Revealed;
@@ -96,7 +97,13 @@ partial class Board:Window {
         InitSurface();
         Closed+=delegate{foreach(var view in Layer.Children.OfType<GroupView>())view.Retire();Compositor.Dispose();};
         Activated+=delegate{if(!IsPeek)UI.Later(Lower);};
-        ContentRendered+=delegate{if(IsVisible)Area.Apply(Handle);};
+        ContentRendered+=delegate{
+            if(!IsVisible)return;
+            Area.Apply(Handle);
+            if(S.Visible.Any(b=>b.Hover||S.AllHover))UI.Later(delegate{
+                if(IsVisible&&!App.Closing)Compositor.Warm(Handle);
+            });
+        };
         Layer.LostMouseCapture+=delegate(object sender,MouseEventArgs e){
             if(e.OriginalSource==Layer&&down.HasValue&&!Layer.IsMouseCaptured)EndDraw();
         };

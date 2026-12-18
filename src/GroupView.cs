@@ -163,7 +163,7 @@ partial class GroupView:Border {
         grip=new Thumb{Width=17,Height=17,Cursor=Cursors.SizeNWSE,Opacity=0,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom};
         dots=new System.Windows.Shapes.Path{Data=Geometry.Parse("M0,11 L11,0 M5,11 L11,5 M10,11 L11,10"),Stroke=UI.Paint(dim,.8),StrokeThickness=1.35,Width=13,Height=13,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,IsHitTestVisible=false}.Margin(0,0,5,5);
         AddGrips(all);
-        TitleLayout();
+        TitleLayout();CacheTitle();
 
         MouseRightButtonUp+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){e.Handled=true;if(NativeClick)NativeMenu(null);else Menu();}};
         MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){Focus();ClearSelection();e.Handled=true;}};
@@ -203,12 +203,13 @@ partial class GroupView:Border {
     }
     void Expand(bool on){
         Journal.Count(on?"Expand.On":"Expand.Off");
-        StopRoll();
-        if(!on){navigationFloor=0;ReleasePane();}
+        StopRoll();ReleasePane();
+        if(!on)navigationFloor=0;
         expanded=on;Height=Folded?Box.HeaderHeight:b.H;
         opensAbove=false;
         if(on&&Hover)FitContents();
-        TitleLayout();Canvas.SetTop(this,ScreenTop-board.Bounds.Y);UpdateMaterial();Panel.SetZIndex(this,on?55:0);
+        TitleLayout();Canvas.SetTop(this,ScreenTop-board.Bounds.Y);UpdateMaterial();
+        if(on)RaisePane();else{Panel.SetZIndex(this,0);CacheTitle();}
     }
     UIElement Header(){
         var header=new Border{Height=38,Background=UI.Paint(b.Light?"#FFFFFF":"#050D21",b.Glass?.115:.20),CornerRadius=new CornerRadius(b.Radius,b.Radius,0,0)};

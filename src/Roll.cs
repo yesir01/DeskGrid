@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 using System.Windows.Media;
 
@@ -6,7 +6,7 @@ namespace DeskGrid {
 partial class GroupView {
     internal const int RollMs=345;
     RectangleGeometry revealClip;
-    long rollStarted,requestedAt;
+    long rollStarted,requestedAt,lastHeld;
     internal bool NativeRunning{get{return Composing&&finish!=null&&finish.IsEnabled;}}
     int surfaceVersion;
     internal object SurfaceKey(){
@@ -18,36 +18,66 @@ partial class GroupView {
     internal bool Composing{get{return nativeVisual!=IntPtr.Zero;}}
     double NativeHeight{get{return !NativeRunning?rollFrom:rollFrom+(rollTo-rollFrom)*Progress(RollSeconds*1000/durationMs);}}
     internal double RollRadius{get{return Math.Min(b.Radius,Box.HeaderHeight*.5);}}
-    // Keep the title interactive while DWM reveals only the area below
-    // (or above) it. A mask preserves hit testing over the revealed body.
-    Brush TitleMask(){
-        double edge=Box.HeaderHeight/Height;
-        var mask=new LinearGradientBrush{StartPoint=new Point(0,opensAbove?1:0),EndPoint=new Point(0,opensAbove?0:1)};
-        mask.GradientStops.Add(new GradientStop(Colors.White,edge));
-        mask.GradientStops.Add(new GradientStop(Colors.Transparent,edge));
-        mask.Freeze();return mask;
+    internal int StackOrder{get{return System.Windows.Controls.Panel.GetZIndex(this);}}
+    void RaisePane(){
+        int top=54;
+        foreach(var child in board.Layer.Children){
+            var other=child as GroupView;
+            if(other!=null&&other!=this)top=Math.Max(top,other.StackOrder);
+        }
+        System.Windows.Controls.Panel.SetZIndex(this,top+1);
     }
-    bool Compose(double start,double end,double ms,bool bodyOnly){
+    // Native visuals sit above the entire WPF canvas. A delayed close
+    // behind a newer pane must stay on the canvas, including after handoff.
+    bool BehindOpenPane(){
+        foreach(var child in board.Layer.Children){
+            var other=child as GroupView;
+            if(other!=null&&other!=this&&other.HoverOpen&&other.StackOrder>StackOrder&&
+                other.OnScreen.IntersectsWith(OnScreen))return true;
+        }
+        return false;
+    }
+    bool Compose(double start,double end,double ms,bool fresh){
         if(Program.SoftwareOnly||board.CompositionFailed||board.Handle==IntPtr.Zero||!IsLoaded||!CacheFits(Width,Height))return false;
         try{
             UpdateLayout();
             var pos=TranslatePoint(new Point(),board);
-            nativeVisual=board.Compositor.Show(board.Handle,this,pos,opensAbove,start,end,ms/1000,bodyOnly);
+            nativeVisual=board.Compositor.Show(board.Handle,this,pos,opensAbove,start,end,ms/1000);
+            if(fresh)AlignExchange();
             rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();
-            if(bodyOnly)OpacityMask=TitleMask();else Opacity=0;
+            Opacity=0;
             finish=UI.Timer((int)Math.Ceiling(ms)+16,delegate{
                 if(!Composing)return;
                 bool open=expanded;
-                Journal.Rate("native.done."+b.Id,400,"DComp",LogName+" 合成结束 "+(RollSeconds*1000).ToString("0")+"ms");
-                BeginHandoff();
-                StopRoll();
-                if(!open)Expand(false);else if(refitPending)RefreshFit();
+                // While crossing several titles, keep the final 40-DIP slice
+                // in the same tree. Restrict hits to it and bound retention.
+                long now=System.Diagnostics.Stopwatch.GetTimestamp();
+                if(!open&&board.Compositor.CanHold&&now-board.LastRoll<System.Diagnostics.Stopwatch.Frequency/4){
+                    lastHeld=now;
+                    revealClip.Rect=Slice(Box.HeaderHeight);
+                    finish.Interval=TimeSpan.FromMilliseconds(50);
+                    return;
+                }
+                if(!open&&now-board.LastRoll>=System.Diagnostics.Stopwatch.Frequency/4){
+                    // Return all resting titles in one frame when the sweep ends.
+                    foreach(var child in board.Layer.Children){
+                        var other=child as GroupView;
+                        if(other!=null&&other!=this&&other.lastHeld!=0&&other.Composing&&!other.expanded)
+                            other.FinishComposition();
+                    }
+                }
+                FinishComposition();
             });
-            if(bodyOnly)NativeStarted(nativeVisual);
             Journal.Count("DComp.Start");return true;
         }catch(Exception ex){
             EndComposition();board.CompositionFailed=true;Journal.Error("DComp",ex);return false;
         }
+    }
+    void FinishComposition(){
+        Journal.Rate("native.done."+b.Id,400,"DComp",LogName+" 合成结束 "+(RollSeconds*1000).ToString("0")+"ms");
+        BeginHandoff();
+        StopRoll();
+        if(!expanded)Expand(false);else if(refitPending)RefreshFit();
     }
     internal void NativeFailed(){
         board.CompositionFailed=true;
@@ -63,33 +93,25 @@ partial class GroupView {
     }
     IntPtr pendingVisual;
     System.Windows.Threading.DispatcherTimer handoffTimeout;
-    TimeSpan? submittedAt;
     internal bool HandingOff{get{return pendingVisual!=IntPtr.Zero;}}
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]static extern int DwmFlush();
+    void AlignExchange(){
+        if(board.Compositor.Aligned)return;
+        if(!board.Layer.IsArrangeValid)board.Layer.UpdateLayout();
+        CompleteLiveFrame();
+        DwmFlush();
+        board.Compositor.Aligned=true;
+    }
     void BeginHandoff(){
         if(!Composing)return;
         // Restore the live controls now. Keep the final native image until
         // WPF has had a chance to submit the new frame to its render thread.
+        AlignExchange();
         pendingVisual=nativeVisual;nativeVisual=IntPtr.Zero;
-        OpacityMask=null;Opacity=1;submittedAt=null;
-        CompositionTarget.Rendering+=PresentLiveView;
+        Opacity=1;
+        board.Compositor.HandOff(this);
         handoffTimeout=UI.Timer(250,ReleaseHandoff);
         handoffTimeout.Start();
-    }
-    void PresentLiveView(object sender,EventArgs args){
-        var time=((RenderingEventArgs)args).RenderingTime;
-        if(submittedAt.HasValue){
-            if(submittedAt.Value!=time)ReleaseHandoff();
-            return;
-        }
-        submittedAt=time;
-        var token=handoffTimeout;
-        // Rendering fires before WPF submits the batch. Loaded runs after it.
-        // Use the Framework render fence when available to avoid drawing two
-        // translucent panes together. Otherwise retain the next-frame fallback.
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(delegate{
-            if(token!=handoffTimeout||!CompleteLiveFrame())return;
-            ReleaseHandoff();
-        }));
     }
     static bool fenceUnavailable;
     static Action renderFence;
@@ -109,15 +131,16 @@ partial class GroupView {
             fenceUnavailable=true;Journal.Error("DComp.Fence",ex);return false;
         }
     }
-    void ReleaseHandoff(){
+    internal void ReleaseHandoff(){ReleaseHandoff(false);}
+    void ReleaseHandoff(bool replacing){
         if(!HandingOff)return;
-        CompositionTarget.Rendering-=PresentLiveView;
+        board.Compositor.CancelHandoff(this);
         handoffTimeout.Stop();handoffTimeout=null;
-        board.Compositor.Remove(ref pendingVisual);
+        board.Compositor.Remove(ref pendingVisual,replacing);
     }
     void EndComposition(){
         if(finish!=null){finish.Stop();finish=null;}
-        if(Composing){OpacityMask=null;Opacity=1;board.Compositor.Remove(ref nativeVisual,true);}
+        if(Composing){Opacity=1;board.Compositor.Remove(ref nativeVisual,true);}
     }
     internal double RollSeconds{get{return revealClip==null?0:(System.Diagnostics.Stopwatch.GetTimestamp()-rollStarted)/(double)System.Diagnostics.Stopwatch.Frequency;}}
     internal bool InTransition{get{return revealClip!=null;}}
@@ -165,6 +188,9 @@ partial class GroupView {
         double x=width*Win.Scale,y=height*Win.Scale;
         return x>0&&y>0&&x<=4096&&y<=4096&&x*y<=2000000;
     }
+    void CacheTitle(){
+        if(Hover&&Folded&&!Program.SoftwareOnly&&Width*Height*Win.Scale*Win.Scale<=150000&&board.Layer.Children.Count<=12)CachePane();
+    }
     void CachePane(){
         if(!CacheFits(Width,Height)){ReleasePane();return;}
         if(CacheMode==null){
@@ -180,13 +206,16 @@ partial class GroupView {
     }
     internal bool FinishStalledRoll(double seconds){
         if(!InTransition||seconds<=2)return false;
+        // A retained title is already at rest. Only treat it as stalled
+        // if the short idle checks have stopped running.
+        if(lastHeld!=0&&System.Diagnostics.Stopwatch.GetTimestamp()-lastHeld<System.Diagnostics.Stopwatch.Frequency/2)return false;
         Journal.RateWarn("hover.stuck."+b.Id,10000,"Hover",LogName+" 动画超过 2 秒，清除裁剪并恢复目标状态");
         Expand(expanded);
         return true;
     }
     void StopRoll(bool preserveCache=false){
         if(revealClip==null)return;
-        EndComposition();CompositionTarget.Rendering-=OnRollFrame;
+        lastHeld=0;EndComposition();CompositionTarget.Rendering-=OnRollFrame;
         revealClip=null;if(!preserveCache)ReleasePane();
         Clip=null;
     }
@@ -199,8 +228,10 @@ partial class GroupView {
     }
     void Roll(bool open){
         if(open==expanded)return;
-        requestedAt=System.Diagnostics.Stopwatch.GetTimestamp();
-        ReleaseHandoff();
+        board.LastRoll=requestedAt=System.Diagnostics.Stopwatch.GetTimestamp();
+        // A new roll can interrupt the very first live frame. Remove the
+        // previous visual in the replacement commit, never ahead of it.
+        ReleaseHandoff(true);
         bool reverse=InTransition;
         double start=VisiblePaneHeight;
         StopRoll(reverse);
@@ -208,7 +239,7 @@ partial class GroupView {
         // the current edge and bitmap instead of rebuilding the entire pane.
         if(open&&!reverse)Expand(true);
         else{
-            expanded=open;UpdateHeader();
+            expanded=open;if(open)RaisePane();UpdateHeader();
             if(open)refitPending=true;
         }
         double end=open?Height:Box.HeaderHeight;
@@ -218,7 +249,7 @@ partial class GroupView {
         if(travel<.1){ReleasePane();if(!open)Expand(false);else if(refitPending)RefreshFit();return;}
         double ms=reverse?RollDuration(travel,Height-Box.HeaderHeight):RollMs;
         rollFrom=start;rollTo=end;durationMs=ms;
-        bool native=Compose(start,end,ms,open&&!reverse);
+        bool native=(open||!BehindOpenPane())&&Compose(start,end,ms,!reverse);
         if(!native){CachePane();rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
         revealClip=new RectangleGeometry(Slice(native?Height:start),RollRadius,RollRadius);Clip=revealClip;
         Journal.Rate("roll."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+(reverse?"（中途反转）":"")+" 高度 "+

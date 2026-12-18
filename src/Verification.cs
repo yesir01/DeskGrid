@@ -140,7 +140,7 @@ static partial class Verification {
         RecycleChecks(h);
         CreationChecks(h);
         MagnetChecks(h);
-        HoverChecks(h);ArchiveChecks(h,data);
+        HoverChecks(h);StairChecks(h);ArchiveChecks(h,data);
         SizeChecks(h,portal);
         var firstView=desk.Layer.Children.OfType<GroupView>().First();
         var btn=Descend<Button>(firstView).First(x=>Convert.ToString(x.ToolTip)=="展开或收起");
