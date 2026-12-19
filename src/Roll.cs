@@ -37,8 +37,17 @@ partial class GroupView {
         }
         return false;
     }
+    // Use a single retained layer for panes that can cover each other.
+    // Decide from the stable horizontal spans, even before either opens.
+    internal bool SharedLane(){
+        foreach(var child in board.Layer.Children){
+            var peer=child as GroupView;
+            if(peer!=null&&peer!=this&&peer.Hover&&peer.b.X<b.X+Width&&b.X<peer.b.X+peer.Width)return true;
+        }
+        return false;
+    }
     bool Compose(double start,double end,double ms,bool fresh){
-        if(Program.SoftwareOnly||board.CompositionFailed||board.Handle==IntPtr.Zero||!IsLoaded||!CacheFits(Width,Height))return false;
+        if(Program.SoftwareOnly||SharedLane()||board.CompositionFailed||board.Handle==IntPtr.Zero||!IsLoaded||!CacheFits(Width,Height))return false;
         try{
             if(fresh||!IsArrangeValid)UpdateLayout();
             var pos=TranslatePoint(new Point(),board);
@@ -170,8 +179,8 @@ partial class GroupView {
             if(lastFrame.Value==now)return;
             double gap=(now-lastFrame.Value).TotalMilliseconds;
             largestGap=Math.Max(largestGap,gap);
-            elapsedMs+=StepMs(gap);
-        }else elapsedMs=StepMs(RollSeconds*1000);
+            elapsedMs+=SharedLane()?Math.Max(0,Math.Min(gap,45)):StepMs(gap);
+        }else elapsedMs=SharedLane()?Math.Min(45,Math.Max(16,RollSeconds*1000)):StepMs(RollSeconds*1000);
         lastFrame=now;frameCount++;
         if(elapsedMs<durationMs){
             revealClip.Rect=Slice(rollFrom+(rollTo-rollFrom)*Progress(elapsedMs/durationMs));
@@ -199,7 +208,7 @@ partial class GroupView {
         timer.Interval=TimeSpan.FromMilliseconds(450);
         timer.Tick+=delegate{
             timer.Stop();previewQueued=false;
-            if(!IsLoaded||!IsVisible||!Folded||!Hover||expanded||InTransition||HandingOff||IsMouseOver||
+            if(!IsLoaded||!IsVisible||SharedLane()||!Folded||!Hover||expanded||InTransition||HandingOff||IsMouseOver||
                 board.Handle==IntPtr.Zero||board.CompositionFailed||board.Moving||blocked||
                 board.Covered(b)||drawn==0||!board.Compositor.CanPrepare||Program.SoftwareOnly||
                 System.Diagnostics.Stopwatch.GetTimestamp()-board.LastRoll<System.Diagnostics.Stopwatch.Frequency)return;
@@ -286,7 +295,11 @@ partial class GroupView {
         double ms=reverse?RollDuration(travel,Height-Box.HeaderHeight):RollMs;
         rollFrom=start;rollTo=end;durationMs=ms;
         bool native=(open||!BehindOpenPane())&&Compose(start,end,ms,!nativeReverse);
-        if(!native){CachePane();rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
+        if(!native){
+            CachePane();rollStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+            // Start a fresh reveal one frame in, keeping reversals continuous.
+            if(open&&!reverse&&SharedLane())start+=(end-start)*Progress(16/ms);
+        }
         revealClip=new RectangleGeometry(Slice(native?Height:start),RollRadius,RollRadius);Clip=revealClip;
         Journal.Rate("roll."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+(reverse?"（中途反转）":"")+" 高度 "+
             start.ToString("0")+"→"+end.ToString("0")+" 宽 "+Width.ToString("0")+(opensAbove?" 向上":"")+" "+ms.ToString("0")+"ms DComp="+native+" 位图缓存="+(CacheMode!=null));

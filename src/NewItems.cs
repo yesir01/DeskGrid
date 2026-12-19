@@ -75,8 +75,7 @@ static class NewItems {
             if(code==183||code==80)throw new IOException(Exists);
             throw new Win32Exception(code);
         }
-        app.S.RenameReferences(source,target,entry.Dir);
-        app.Save();app.Scan();
+        app.AfterRename(source,target,entry.Dir);
         return target;
     }
     internal static void AskRename(Hub app,Entry entry){

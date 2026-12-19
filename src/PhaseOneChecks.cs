@@ -101,6 +101,14 @@ static partial class Verification {
             "case-insensitive unpin removes custom position and returns item to rules");
         s.Pin(other,new[]{extra});h.Bind();
         Check(!tab.Order.Contains(extra)&&other.Pins.Single()==extra,"manual pin transfer clears previous custom position");
+        var pinned=h.Desk.Layer.Children.OfType<GroupView>().Single(v=>v.Group.Tab==other);
+        pinned.TestSelection(extra);
+        var remove=pinned.BuildItemMenu(new Entry(extra)).Items.OfType<MenuItem>().Single(i=>i.InputGestureText=="Del");
+        Check(remove.Header.ToString().Contains("保留原文件"),"external pin has reference-only Delete");
+        answerDialog=w=>Click(Descend<Button>(w).Single(q=>q.IsDefault));
+        remove.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Drain(320);
+        Check(!other.Pins.Contains(extra)&&!h.Bins[other.Id].Any(e=>e.Path==extra)&&File.ReadAllText(extra)=="external","external removal keeps original file");
+        s.Pin(other,new[]{extra});h.Bind();
         view=h.Desk.Layer.Children.OfType<GroupView>().Single(v=>v.Group==box);
         var sort=view.BuildGroupMenu().Items.OfType<MenuItem>().Single(i=>object.Equals(i.Header,"排序与筛选"));
         sort.Items.OfType<MenuItem>().Single(i=>object.Equals(i.Header,"恢复默认自动排序")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -156,6 +164,8 @@ static partial class Verification {
         Check(initial=="a.txt"&&retry&&Directory.GetFiles(dir).Contains(upper)&&tab.Pins.Single()==upper&&tab.Order.Single()==upper,
             "F2 retries conflicts and applies a case-only file rename to pins and order");
         Check(h.Files.Any(e=>e.Path==upper),"successful rename refreshes the desktop scan");
+        Check(Descend<Border>(view).Any(tile=>tile.Tag is Entry&&((Entry)tile.Tag).Path==upper&&
+            Descend<TextBlock>(tile).Any(label=>label.Text=="A.txt"||label.Text=="A")),"renamed tile displays updated case");
         string child=Path.Combine(folder,"child.txt");File.WriteAllText(child,"child");
         var other=s.Groups[0].Tab;
         s.Pin(tab,new[]{folder});s.Pin(other,new[]{child.ToUpperInvariant()});
@@ -241,8 +251,8 @@ static partial class Verification {
         }finally{Win.Scale=oldScale;}
     }
     static void CheckMaintenance(){
-        Check(typeof(Program).Assembly.GetName().Version==new Version(2,4,0,0)&&Updates.VersionText=="2.4.0",
-            "assembly 2.4.0.0 matches three-component public release");
+        Check(typeof(Program).Assembly.GetName().Version==new Version(2,4,1,0)&&Updates.VersionText=="2.4.1",
+            "assembly 2.4.1.0 matches three-component public release");
         var root=Path.Combine(Root,"download-fixture");
         Updates.CleanupOldDownloads(root);
         string old=Path.Combine(root,"old"),fresh=Path.Combine(root,"fresh"),busy=Path.Combine(root,"busy");

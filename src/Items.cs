@@ -84,7 +84,7 @@ partial class GroupView {
                 }else icon.Source=source;
             },size,cancel);
         };
-        string label=!app.S.ShowExt&&!entry.Dir?Path.GetFileNameWithoutExtension(entry.Title):entry.Title;
+        string label=!app.S.ShowExt&&!entry.Dir&&entry.Title==entry.Name&&!entry.Name.StartsWith(".")?Path.GetFileNameWithoutExtension(entry.Name):entry.Title;
         var text=UI.Text(label,12,color);
         var tile=new Border{CornerRadius=new CornerRadius(6),Background=Brushes.Transparent,Tag=entry,Cursor=Cursors.Hand,
             Padding=new Thickness(3,5,3,3),Height=b.List?size+12:size+48,ToolTip=entry.Name};
@@ -240,13 +240,14 @@ partial class GroupView {
         UI.Sep(m);
         var move=UI.Item(m,"固定到分组"+(paths.Length>1?"  ("+paths.Length+")":""));
         foreach(var t in app.S.Manual)UI.Item(move,app.S.Label(t),delegate{app.S.Pin(t,paths);app.Changed();});
-        if(!Portal&&paths.Any(p=>tab.Pins.Contains(p,StringComparer.OrdinalIgnoreCase)))
+        if(!Portal&&!paths.Any(IsExternalPin)&&paths.Any(p=>tab.Pins.Contains(p,StringComparer.OrdinalIgnoreCase)))
             UI.Item(m,"取消固定并按规则归类",delegate{tab.Unpin(paths);app.Changed();});
         if(paths.Length<=1&&!entry.Dir&&entry.Ext!=""&&!Portal)UI.Item(m,"将 "+entry.Ext+" 自动归入此标签",delegate{
             app.S.Rules.Insert(0,new Rule{Value=entry.Ext,To=tab.Id});app.Changed();
         });
         UI.Sep(m);
         string del=paths.Length>1?"删除选中的 "+paths.Length+" 个项目…":entry.Dir?"删除文件夹…":"删除文件…";
+        if(paths.Any(IsExternalPin))del=paths.All(IsExternalPin)?"从分组移除（保留原文件）…":"删除或移除所选项目…";
         UI.Item(m,del,()=>DeleteSelected(paths),null,"\uE74D").InputGestureText="Del";
         UI.Item(m,"属性",()=>Win.Properties(entry.Path));return m;
     }

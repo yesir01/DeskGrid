@@ -214,8 +214,24 @@ static partial class Recycle {
     }
 }
 partial class GroupView {
+    bool IsExternalPin(string path){
+        return !Portal&&tab.Pins.Contains(path,StringComparer.OrdinalIgnoreCase)&&
+            !app.Roots.Any(root=>string.Equals(root.TrimEnd(Path.DirectorySeparatorChar),Path.GetDirectoryName(path),StringComparison.OrdinalIgnoreCase));
+    }
     void DeleteSelected(string[] paths){
-        UI.Later(()=>UI.Try(()=>Recycle.Ask(board,paths)));
+        var source=tab;
+        bool external=paths.Any(IsExternalPin);
+        if(external&&!paths.All(IsExternalPin)){
+            board.Banner("请分开选择桌面项目和外部固定项，以免误删原文件。");return;
+        }
+        UI.Later(()=>UI.Try(delegate{
+            if(!external){Recycle.Ask(board,paths);return;}
+            if(!app.Running||app.Closing||!app.S.Manual.Contains(source))return;
+            var panel=UI.Stack(UI.Para("这些项目来自桌面以外的位置。只取消固定，不删除原文件。"),
+                UI.Para(string.Join(Environment.NewLine,paths.Take(6))));
+            if(!UI.Dialog("从分组移除 "+paths.Length+" 个项目？",panel,()=>true,null,510,"移除"))return;
+            source.Unpin(paths);app.Changed();
+        }));
     }
 }
 }

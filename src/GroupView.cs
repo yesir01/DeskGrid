@@ -456,6 +456,7 @@ partial class GroupView:Border {
         count.Text=shown.Count.ToString()+(app.S.DeepSearch&&Portal&&shown.Count>=1000?"+":"");
     }
     void RefreshGroup(){
+        rendered=false;
         if(Portal)Refresh();else app.Scan();
     }
     public void Refresh(){
@@ -479,6 +480,13 @@ partial class GroupView:Border {
     }
     void Filter(){
         if(wrap==null)return;
+        // Do not retain a pre-rename bitmap after a tile list changes.
+        board.Compositor.Forget(this);
+        if(Composing)Expand(expanded);
+        if(CacheMode is BitmapCache){
+            var scale=((BitmapCache)CacheMode).RenderAtScale;
+            CacheMode=new BitmapCache(scale){SnapsToDevicePixels=true};
+        }
         string q=Query.Trim();
         shown=State.Order(items.Where(e=>(string.IsNullOrWhiteSpace(tab.Filter)||Rule.MatchText(e.Name,tab.Filter))&&(q==""||Rule.MatchText(e.Name,q))),tab.Sort).ToList();
         rendered=true;renderedQuery=q;renderedError=error;reading=app.ReadingInitial;

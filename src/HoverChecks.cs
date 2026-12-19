@@ -172,7 +172,7 @@ static partial class Verification {
                 if(previous!=null)hover(previous,false);
                 hover(v,true);Drain(64);
                 ordered&=v.HoverOpen&&panes.All(p=>p==v||p.StackOrder<v.StackOrder);
-                whole&=v.OpacityMask==null&&(!v.Composing||(v.Opacity==0&&v.NativeRunning))&&v.Clip!=null&&v.Clip.Bounds.Top==0;
+                whole&=v.SharedLane()&&!v.Composing&&v.Opacity==1&&v.OpacityMask==null&&v.Clip!=null&&v.Clip.Bounds.Top==0;
                 previous=v;
             }
             Check(ordered&&whole,n+" diagonal panes retain input, stack order and a single full clip on fast reversal");

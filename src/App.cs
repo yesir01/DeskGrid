@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.4.0";
+    internal const string ReleaseVersion="2.4.1";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -438,6 +438,14 @@ partial class Hub {
             return result;
         });
     }
+    internal void AfterRename(string source,string target,bool directory){
+        S.RenameReferences(source,target,directory);
+        Save();
+        // A scan already in flight still describes the old filesystem.
+        if(busy)discardBeforeRename=true;
+        Scan();
+    }
+    bool discardBeforeRename;
     public void Scan(){
         refresh.Stop();if(Closing)return;
         Journal.Count("Hub.Scan");
@@ -451,6 +459,10 @@ partial class Hub {
     }
     void FinishScan(Task<FileScan> scan){
         busy=false;if(Closing)return;
+        if(discardBeforeRename){
+            discardBeforeRename=false;rerun=false;
+            Scan();return;
+        }
         var result=scan.Status==TaskStatus.RanToCompletion?scan.Result:new FileScan();
         if(scan.IsFaulted)result.Errors.Add(scan.Exception.GetBaseException().Message);
         if(scan.IsCanceled)result.Errors.Add("读取已取消");
