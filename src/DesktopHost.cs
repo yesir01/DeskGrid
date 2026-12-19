@@ -62,6 +62,7 @@ partial class Board {
         surfaceWatch.Start();UI.Later(Lower);
     }
     void StopSurface(){
+        idleMemory.Reset();
         surfaceWatch.Stop();surfaceChange.Stop();
         for(int i=0;i<hooks.Length;i++){
             if(hooks[i]!=IntPtr.Zero)UnhookWinEvent(hooks[i]);
@@ -85,6 +86,77 @@ partial class Board {
         DesktopArea.Edges rect;
         return DesktopArea.GetWindowRect(active,out rect)&&
             CoversScreen(Win.Class(active),rect.Rect,Forms.Screen.FromHandle(active).Bounds);
+    }
+    // One request per sustained period of occlusion, never a working-set cap.
+    internal sealed class IdlePeriod {
+        long since=-1,last=-1;
+        bool done;
+        internal int Generation{get;private set;}
+        internal void Reset(){if(since>=0)Generation++;since=-1;done=false;}
+        internal void RetryLater(){since=-1;Generation++;}
+        internal void Completed(long seconds){since=seconds;done=true;last=seconds;}
+        internal bool Due(long seconds,bool covered){
+            if(!covered){Reset();return false;}
+            if(since<0)since=seconds;
+            if(done||seconds-since<60||(last>=0&&seconds-last<300))return false;
+            return true;
+        }
+    }
+    readonly IdlePeriod idleMemory=new IdlePeriod();
+    [DllImport("psapi.dll",SetLastError=true)]static extern bool EmptyWorkingSet(IntPtr process);
+    bool CoveredAndIdle(){
+        if(!IsVisible||IsActive||IsPeek||Moving||Drawing||Sizing!=null||IsMouseOver||IsMouseCaptureWithin||
+            App.Copies!=0||App.Closing||App.SessionLocked||App.ReadingInitial||Area==null||
+            (App.Settings!=null&&App.Settings.IsVisible))return false;
+        IntPtr w=Win.GetForegroundWindow();
+        DesktopArea.Edges rect;
+        if(w==IntPtr.Zero||w==Handle||Win.IsIconic(w)||!Win.IsWindowVisible(w)||
+            !DesktopArea.GetWindowRect(w,out rect)||!CoversScreen(Win.Class(w),rect.Rect,Area.Extent))return false;
+        foreach(var child in Layer.Children){
+            var view=child as GroupView;
+            if(view!=null&&(view.InTransition||view.HandingOff||view.HoverOpen))return false;
+        }
+        return true;
+    }
+    bool reclaimQueued;
+    long observedRoll;
+    void MaintainResidency(){
+        if(Program.Test)return;
+        long now=System.Diagnostics.Stopwatch.GetTimestamp()/System.Diagnostics.Stopwatch.Frequency;
+        // Also catch a short interaction entirely between two maintenance ticks.
+        if(observedRoll!=LastRoll){observedRoll=LastRoll;idleMemory.Reset();}
+        if(!idleMemory.Due(now,CoveredAndIdle())||reclaimQueued)return;
+        int generation=idleMemory.Generation;
+        long roll=LastRoll;
+        reclaimQueued=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(delegate{
+            reclaimQueued=false;
+            if(generation!=idleMemory.Generation)return;
+            if(roll!=LastRoll||!CoveredAndIdle()||!App.Running){idleMemory.Reset();return;}
+            idleMemory.RetryLater();
+            try{
+                using(var process=System.Diagnostics.Process.GetCurrentProcess()){
+                    long before=process.WorkingSet64>>20;
+                    if(before<160)return;
+                    if(!EmptyWorkingSet(process.Handle)){
+                        Journal.Warn("Memory","空闲工作集回收失败 "+Marshal.GetLastWin32Error());return;
+                    }
+                    idleMemory.Completed(now);
+                    foreach(var view in Layer.Children.OfType<GroupView>())view.InvalidateVisual();
+                    Journal.Info("Memory","桌面持续被遮挡，已请求回收驻留页，原工作集 "+before+"MB");
+                    var sample=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(3)};
+                    sample.Tick+=delegate{
+                        sample.Stop();
+                        if(!App.Running||!CoveredAndIdle()||LastRoll!=roll)return;
+                        try{
+                            using(var p=System.Diagnostics.Process.GetCurrentProcess())
+                                Journal.Info("Memory","回收并预热后工作集 "+(p.WorkingSet64>>20)+"MB，私有提交 "+(p.PrivateMemorySize64>>20)+"MB");
+                        }catch(Exception ex){Journal.Error("Memory.Sample",ex);}
+                    };
+                    sample.Start();
+                }
+            }catch(Exception ex){Journal.Error("Memory.Idle",ex);}
+        }));
     }
     static IntPtr FindShell(){
         var icons=Win.IconList();

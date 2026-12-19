@@ -200,6 +200,7 @@ partial class GroupView {
     }
     // Prepare expensive panes between input bursts. Restore the original
     // layout in the same UI turn, before WPF can present the expanded tree.
+    internal bool NeedsNativePreview{get{return Hover&&!SharedLane()&&head!=null;}}
     bool previewQueued;
     void QueuePreview(){
         if(previewQueued)return;

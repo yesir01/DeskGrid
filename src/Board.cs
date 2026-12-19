@@ -101,7 +101,8 @@ partial class Board:Window {
             if(!IsVisible)return;
             Area.Apply(Handle);
             if(S.Visible.Any(b=>b.Hover||S.AllHover))UI.Later(delegate{
-                if(IsVisible&&!App.Closing)Compositor.Warm(Handle);
+                if(IsVisible&&!App.Closing&&Layer.Children.OfType<GroupView>().Any(v=>v.NeedsNativePreview))
+                    Compositor.Warm(Handle);
             });
         };
         Layer.LostMouseCapture+=delegate(object sender,MouseEventArgs e){
@@ -210,6 +211,7 @@ partial class Board:Window {
         // A normal-priority maintenance tick can precede a queued mouse-up.
         // Give the input handler a chance to commit before recovering a stale capture.
         if(PointerStale())UI.Later(delegate{if(PointerStale())CancelPointer();});
+        MaintainResidency();
         if(Moving)return;
         foreach(var view in Layer.Children.OfType<GroupView>())view.RecoverHover();
         if(DateTime.UtcNow>=nextCheck){
