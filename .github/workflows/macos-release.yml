@@ -1,4 +1,4 @@
-name: DeskGrid macOS 1.7.0
+name: DeskGrid macOS 1.8.0
 on:
   push:
     branches: [main]
@@ -13,19 +13,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test, build and package
+      - name: Test source and verify the locally tested disk image
         working-directory: macOS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: DeskGrid-macOS-1.8.0-arm64.dmg
+          BLOB: 9d5a826564ac04bc46ee09ce28df18a673087520
+          DIGEST: 65810b0cd9bb3645c836bb630f10632e5785765df24fbcf94806b613547416e3
         run: |
           set -eu
           test "$(uname -m)" = arm64
           bash build.sh
-          test "$(plutil -extract CFBundleShortVersionString raw DeskGrid.app/Contents/Info.plist)" = 1.7.0
-          bash package-dmg.sh
+          test "$(plutil -extract CFBundleShortVersionString raw DeskGrid.app/Contents/Info.plist)" = 1.8.0
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/git/blobs/$BLOB" > "$IMAGE"
+          echo "$DIGEST  $IMAGE" > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+          hdiutil verify "$IMAGE"
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$IMAGE"
+          trap 'hdiutil detach "$mount"' EXIT
+          test "$(readlink "$mount/Applications")" = /Applications
+          test "$(ls -1 "$mount" | wc -l | tr -d ' ')" = 2
+          test -s "$mount/DeskGrid.app/Contents/Resources/DeskGrid.icns"
+          test "$(plutil -extract CFBundleShortVersionString raw "$mount/DeskGrid.app/Contents/Info.plist)" = 1.8.0
+          codesign --verify --strict "$mount/DeskGrid.app"
       - name: Publish macOS package without changing Windows latest
         working-directory: macOS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.7.0 DeskGrid-macOS-1.7.0-arm64.dmg SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --latest=false --title "桌格 DeskGrid for macOS v1.7.0" \
+          gh release create v1.8.0 DeskGrid-macOS-1.8.0-arm64.dmg SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --latest=false --title "桌格 DeskGrid for macOS v1.8.0" \
             --notes-file INSTALL.txt

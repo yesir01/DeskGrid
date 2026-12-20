@@ -1,4 +1,4 @@
-# 桌格 DeskGrid for macOS 1.7.0
+# 桌格 DeskGrid for macOS 1.8.0
 
 适用于搭载 M 系列芯片、运行 macOS 14 或更高版本的 Mac。双击打开 DMG，将 DeskGrid.app 拖入「应用程序」，打开后允许访问桌面。当前版本使用本地临时签名，未经 Apple 公证，系统可能会阻止首次打开。
 

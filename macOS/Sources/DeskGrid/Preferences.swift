@@ -42,7 +42,7 @@ extension Host {
         checkingUpdate = true
         Task { @MainActor in
             defer { self.checkingUpdate = false; self.makeMenu() }
-            let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.7.0"
+            let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.8.0"
             do {
                 let best = try await MacRelease.fetch()
                 if best.newer(than:current), let url = best.download {
