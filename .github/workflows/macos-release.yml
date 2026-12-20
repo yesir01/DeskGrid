@@ -1,0 +1,32 @@
+name: DeskGrid macOS 1.5.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/macos-release.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test, build and package
+        working-directory: macOS
+        run: |
+          set -eu
+          test "$(uname -m)" = arm64
+          bash build.sh
+          test "$(plutil -extract CFBundleShortVersionString raw DeskGrid.app/Contents/Info.plist)" = 1.5.0
+          ditto -c -k --norsrc --keepParent DeskGrid.app DeskGrid-macOS-1.5.0-arm64.zip
+          shasum -a 256 DeskGrid-macOS-1.5.0-arm64.zip > SHA256SUMS.txt
+      - name: Publish macOS package without changing Windows latest
+        working-directory: macOS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create macos-v1.5.0 DeskGrid-macOS-1.5.0-arm64.zip SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --latest=false --title "桌格 DeskGrid for macOS v1.5.0" \
+            --notes "适用于 Apple 芯片，macOS 14 或更高版本。解压后将 DeskGrid.app 拖到应用程序文件夹。采用临时签名，未经 Apple 公证。支持自动分组、文件夹标签、多选与批量操作。新版默认左侧展开应用，右上方阶梯排列四个分组，精简菜单和文件夹导航。"

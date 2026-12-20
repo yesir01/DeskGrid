@@ -1,0 +1,412 @@
+{
+  "unit": "pt",
+  "origin": "top-left",
+  "canvas": [
+    1440,
+    900
+  ],
+  "stepMS": [
+    62,
+    155,
+    400
+  ],
+  "roundTrips": 10,
+  "itemsPerGroup": [
+    5,
+    35
+  ],
+  "hoverCloseMs": [
+    0,
+    480
+  ],
+  "resident": {
+    "x": 95,
+    "y": 340,
+    "width": 520,
+    "height": 480,
+    "items": 35
+  },
+  "scenes": [
+    {
+      "groups": [
+        {
+          "id": 0,
+          "title": "文件夹",
+          "x": 133,
+          "y": 10,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 1,
+          "title": "文档",
+          "x": 92,
+          "y": 50,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 2,
+          "title": "图片与影音",
+          "x": 51,
+          "y": 90,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 3,
+          "title": "其他文件",
+          "x": 10,
+          "y": 130,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": true
+        }
+      ],
+      "order": [
+        0,
+        1,
+        2,
+        3,
+        2,
+        1,
+        0
+      ],
+      "pointer": [
+        [
+          149,
+          30
+        ],
+        [
+          108,
+          70
+        ],
+        [
+          67,
+          110
+        ],
+        [
+          26,
+          150
+        ],
+        [
+          67,
+          110
+        ],
+        [
+          108,
+          70
+        ],
+        [
+          149,
+          30
+        ]
+      ],
+      "exit": [
+        1200,
+        850
+      ]
+    },
+    {
+      "groups": [
+        {
+          "id": 0,
+          "title": "文件夹",
+          "x": 215,
+          "y": 10,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 1,
+          "title": "文档",
+          "x": 174,
+          "y": 50,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 2,
+          "title": "图片与影音",
+          "x": 133,
+          "y": 90,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 3,
+          "title": "其他文件",
+          "x": 92,
+          "y": 130,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 4,
+          "title": "测试组5",
+          "x": 51,
+          "y": 170,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 5,
+          "title": "测试组6",
+          "x": 10,
+          "y": 210,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": true
+        }
+      ],
+      "order": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        4,
+        3,
+        2,
+        1,
+        0
+      ],
+      "pointer": [
+        [
+          231,
+          30
+        ],
+        [
+          190,
+          70
+        ],
+        [
+          149,
+          110
+        ],
+        [
+          108,
+          150
+        ],
+        [
+          67,
+          190
+        ],
+        [
+          26,
+          230
+        ],
+        [
+          67,
+          190
+        ],
+        [
+          108,
+          150
+        ],
+        [
+          149,
+          110
+        ],
+        [
+          190,
+          70
+        ],
+        [
+          231,
+          30
+        ]
+      ],
+      "exit": [
+        1200,
+        850
+      ]
+    },
+    {
+      "groups": [
+        {
+          "id": 0,
+          "title": "文件夹",
+          "x": 297,
+          "y": 10,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 1,
+          "title": "文档",
+          "x": 256,
+          "y": 50,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 2,
+          "title": "图片与影音",
+          "x": 215,
+          "y": 90,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 3,
+          "title": "其他文件",
+          "x": 174,
+          "y": 130,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 4,
+          "title": "测试组5",
+          "x": 133,
+          "y": 170,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 5,
+          "title": "测试组6",
+          "x": 92,
+          "y": 210,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 6,
+          "title": "测试组7",
+          "x": 51,
+          "y": 250,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": false
+        },
+        {
+          "id": 7,
+          "title": "测试组8",
+          "x": 10,
+          "y": 290,
+          "width": 450,
+          "headerHeight": 40,
+          "hover": true,
+          "portalTab": true
+        }
+      ],
+      "order": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        6,
+        5,
+        4,
+        3,
+        2,
+        1,
+        0
+      ],
+      "pointer": [
+        [
+          313,
+          30
+        ],
+        [
+          272,
+          70
+        ],
+        [
+          231,
+          110
+        ],
+        [
+          190,
+          150
+        ],
+        [
+          149,
+          190
+        ],
+        [
+          108,
+          230
+        ],
+        [
+          67,
+          270
+        ],
+        [
+          26,
+          310
+        ],
+        [
+          67,
+          270
+        ],
+        [
+          108,
+          230
+        ],
+        [
+          149,
+          190
+        ],
+        [
+          190,
+          150
+        ],
+        [
+          231,
+          110
+        ],
+        [
+          272,
+          70
+        ],
+        [
+          313,
+          30
+        ]
+      ],
+      "exit": [
+        1200,
+        850
+      ]
+    }
+  ]
+}
