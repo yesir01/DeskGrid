@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.4.3";
+    internal const string ReleaseVersion="2.4.4";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -284,7 +284,7 @@ partial class Hub {
         StopIconWait();
         Journal.Info("Desktop","已确认系统图标隐藏，显示桌面分区");
         Desk.Position();Desk.Render();
-        if(!Desk.IsVisible)Desk.Show();
+        if(!Desk.IsVisible){Desk.BeforeFirstShow();Desk.Show();}
         Desk.Area.Apply(Desk.Handle);
         Desk.Lower();Hotkeys();
         UI.Later(SyncNativeIcons);
@@ -320,7 +320,7 @@ partial class Hub {
         try{
             Journal.Info("Display","系统通知显示设置变化："+string.Join("; ",Forms.Screen.AllScreens.Select(s=>s.DeviceName+" "+s.Bounds.Width+"x"+s.Bounds.Height+"@"+s.Bounds.X+","+s.Bounds.Y)));
         }catch(Exception ex){Journal.Error("Display",ex);}
-        UI.Later(delegate{if(!Closing)Desk.SchedulePosition();});
+        UI.Later(delegate{if(!Closing)Desk.SchedulePosition(checkDisplay:true);});
     }
     void Tick(){
         if(SetupSignal!=null&&SetupSignal.WaitOne(0)){

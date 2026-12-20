@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
@@ -170,10 +170,56 @@ partial class Board {
         if(IsActive||IsMouseOver)return IdleStatus("鼠标位于桌格");
         return IdleStatus(WorkspaceCovered()?"完全遮挡":"未完全遮挡");
     }
+    // Logon only. Once input begins, the regular occlusion policy owns residency.
+    internal sealed class StartupPeriod {
+        int ticks,quiet;
+        bool finished;
+        internal bool Pending{get{return !finished;}}
+        internal bool Due(bool ready,bool interacted){
+            if(finished)return false;
+            if(interacted||++ticks>20){finished=true;return false;}
+            quiet=ready?quiet+1:0;
+            finished=quiet>=3;return finished;
+        }
+    }
+    readonly StartupPeriod startup=new StartupPeriod();
+    bool StartupBusy(){
+        return LastRoll!=0||Moving||Drawing||Sizing!=null||IsMouseCaptureWithin||IsPeek||
+            App.Copies!=0||App.Closing||App.SessionLocked||!App.Running||!IsVisible||
+            (App.Settings!=null&&App.Settings.IsVisible)||
+            Layer.Children.OfType<GroupView>().Any(v=>v.IsMouseOver||v.InTransition||v.HandingOff||v.HoverOpen);
+    }
+    bool firstShow=true;
+    internal void BeforeFirstShow(){
+        if(!firstShow)return;
+        firstShow=false;
+        // Separate the driver initialization high-water mark from creation
+        // of the full-size layered window. Never run on resume or hover.
+        if(Program.Login&&!Program.SoftwareOnly&&!Program.Test&&LastRoll==0)TrimStartup(true);
+    }
+    void FinishStartup(){
+        if(StartupBusy()||App.ReadingInitial||App.Icons.Loading||geometryPending)return;
+        TrimStartup(false);
+    }
+    void TrimStartup(bool beforeShow){
+        try{
+            using(var p=System.Diagnostics.Process.GetCurrentProcess()){
+                long before=p.WorkingSet64>>20;
+                if(before<(beforeShow?128:160))return;
+                if(!EmptyWorkingSet(p.Handle)){
+                    Journal.Warn("Memory","启动工作集回收失败 "+Marshal.GetLastWin32Error());return;
+                }
+                if(!beforeShow)foreach(var view in Layer.Children.OfType<GroupView>())view.InvalidateVisual();
+                Journal.Info("Memory",(beforeShow?"首次显示前":"登录初始化完成")+"，已请求回收启动驻留页，原工作集 "+before+"MB");
+            }
+        }catch(Exception ex){Journal.Error("Memory.Startup",ex);}
+    }
     bool reclaimQueued;
     long observedRoll;
     void MaintainResidency(){
         if(Program.Test)return;
+        if(Program.Login&&startup.Pending&&startup.Due(!App.ReadingInitial&&!App.Icons.Loading&&!geometryPending,StartupBusy()))
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(FinishStartup));
         long now=System.Diagnostics.Stopwatch.GetTimestamp()/System.Diagnostics.Stopwatch.Frequency;
         // Also catch a short interaction entirely between two maintenance ticks.
         if(observedRoll!=LastRoll){observedRoll=LastRoll;idleMemory.Reset();}
@@ -248,7 +294,20 @@ partial class Board {
             before=IntPtr.Zero;
         placing=true;
         try{
-            if(!Win.SetWindowPos(Handle,before,0,0,0,0,PositionOnly))previousWindow=Handle;
+            // Some shell-adjacent windows cannot be used as insertion
+            // points. Check placement and try the next neighbour only if
+            // Windows left the board in its previous position.
+            for(int attempt=0;attempt<6;attempt++){
+                if(before==Handle)return;
+                var old=GetWindow(Handle,Prev);
+                if(old==before&&before!=IntPtr.Zero)return;
+                if(Win.SetWindowPos(Handle,before,0,0,0,0,PositionOnly)&&
+                    (before==IntPtr.Zero||GetWindow(Handle,Prev)!=old||GetWindow(shellWindow,Prev)==Handle))return;
+                if(before==IntPtr.Zero)break;
+                before=GetWindow(before,Prev);
+                if(before==IntPtr.Zero||(Win.GetWindowLong(before,-20)&TopmostStyle)!=0)break;
+            }
+            previousWindow=Handle;
         }finally{placing=false;}
     }
 }

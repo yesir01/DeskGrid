@@ -144,6 +144,10 @@ static partial class Frost {
             fresh.All(p=>monitors.ContainsKey(p.Key)&&monitors[p.Key]==p.Value))return;
         mode=position;desktop=background;monitors=fresh;Invalidate();
     }
+    internal static void Recheck(){
+        next=DateTime.MinValue;
+        Update();
+    }
     internal static void Update(){
         if(Program.Test||DateTime.UtcNow<next)return;
         next=DateTime.UtcNow.AddSeconds(15);

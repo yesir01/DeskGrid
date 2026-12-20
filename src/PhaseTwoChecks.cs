@@ -140,6 +140,20 @@ static partial class Verification {
         Check(!d.Watching&&!d.ChangeScheduled&&d.HookCount==0,"hide stops pending maintenance and unhooks WinEvents");
         d.Show();Drain(90);
         Check(d.Watching&&d.HookCount==3,"show restores one set of WinEvent subscriptions");
+        int priorRevision=Frost.Revision;
+        var priorArea=d.Area;
+        d.SchedulePosition(checkDisplay:true);Drain(120);
+        Check(d.Area==priorArea&&Frost.Revision==priorRevision,"unchanged display notification reuses geometry and wallpaper");
+        d.SchedulePosition(checkDisplay:true);d.SchedulePosition();Drain(120);
+        Check(Frost.Revision>priorRevision,"explicit material reset wins when coalesced with display notification");
+        var startup=new Board.StartupPeriod();
+        Check(!startup.Due(true,false)&&!startup.Due(false,false)&&!startup.Due(true,false)&&
+            !startup.Due(true,false)&&startup.Due(true,false)&&!startup.Due(true,false),"logon waits for stable loads and runs only once");
+        startup=new Board.StartupPeriod();
+        Check(!startup.Due(true,false)&&!startup.Due(true,true)&&!Enumerable.Range(0,25).Any(i=>startup.Due(true,false)),
+            "interaction cancels the startup pass for this session");
+        startup=new Board.StartupPeriod();
+        Check(!Enumerable.Range(0,24).Any(i=>startup.Due(i>=20,false)),"startup cannot reclaim late after a slow scan");
         var idle=new Board.IdlePeriod();
         Check(!idle.Due(0,true)&&!idle.Due(34,true)&&!idle.Due(35,false)&&!idle.Due(36,true)&&
             !idle.Due(70,true)&&idle.Due(71,true),"occlusion requires 35 continuous quiet seconds");

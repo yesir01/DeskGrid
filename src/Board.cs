@@ -162,12 +162,15 @@ partial class Board:Window {
         // live drag or hover for e.g. a keyboard or sound setting notification.
         if(msg==0x7e||msg==0x02e0||msg==0x1a&&(wp.ToInt64()==0x2f||wp.ToInt64()==0x14||wp.ToInt64()==0x43)){
             Journal.Rate("board.msg."+msg,3000,"Board","窗口消息 0x"+msg.ToString("X")+" wParam=0x"+wp.ToInt64().ToString("X")+"，安排重新定位");
-            SchedulePosition(msg==0x02e0?(int)(wp.ToInt64()&0xffff):0);
+            SchedulePosition(msg==0x02e0?(int)(wp.ToInt64()&0xffff):0,msg==0x7e);
         }
         if(msg==0x112&&(wp.ToInt64()&0xfff0)==0xf020&&!IsPeek){handled=true;UI.Later(Lower);}
         return IntPtr.Zero;
     }
-    internal void SchedulePosition(int dpi=0){
+    bool forcePosition;
+    internal void SchedulePosition(int dpi=0,bool checkDisplay=false){
+        // Coalescing must never swallow an explicit wallpaper/DPI reset.
+        forcePosition|=!checkDisplay;
         if(dpi>0)pendingDpi=dpi;
         if(geometryPending)return;
         geometryPending=true;
@@ -176,7 +179,16 @@ partial class Board:Window {
             if(App.Closing)return;
             Journal.Count("Board.Reposition");
             Win.RefreshScale(pendingDpi);pendingDpi=0;
-            Material.Reset();Position();
+            var area=DesktopArea.Read();
+            bool checkOnly=!forcePosition;forcePosition=false;
+            if(checkOnly&&Area!=null&&Area.Signature==area.Signature){
+                // Explorer broadcasts display changes during logon even when
+                // bounds and DPI stay fixed. Reuse decoded wallpaper by stamp.
+                int revision=Frost.Revision;
+                Frost.Recheck();
+                if(revision==Frost.Revision){Area.Apply(Handle);return;}
+            }else Material.Reset();
+            Position(area);
             if(App.Running)Render();
             if(App.Settings!=null)App.Settings.Rebuild();
         });
