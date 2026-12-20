@@ -1,0 +1,13 @@
+桌格 DeskGrid v1.6.0-macos
+适用于 M 系列芯片，macOS 14 或更高版本。
+
+本版使用临时签名，未经 Apple 公证。请仅从项目发布页下载，并核对 ZIP 的 SHA-256 与 SHA256SUMS.txt 一致。来源不明、校验不符或系统提示恶意软件时，请勿继续。
+https://github.com/yesir01/DeskGrid/releases/tag/v1.6.0-macos
+
+首次打开
+1. 退出旧版桌格。将解压后的 DeskGrid.app 拖到「应用程序」，再从那里打开。
+2. 如果提示 Apple 无法验证 DeskGrid 是否包含恶意软件，点「完成」(Done)。
+3. 仅在确认来源可信且文件未被篡改后，打开「系统设置」→「隐私与安全性」，向下找到 DeskGrid，点「仍要打开」(Open Anyway)，按系统提示确认。
+4. 允许桌格访问桌面后，在菜单栏点四格图标，可选择「开机自启」或「检查更新…」。如登录项需要批准，请在系统设置的「登录项」中允许桌格。
+
+Apple 安全说明 https://support.apple.com/zh-cn/102445

@@ -1,9 +1,24 @@
 import DeskGridCore
+import Foundation
 
 @main
 
 struct CoreTests {
-    static func main() throws {
+    static func main() async throws {
+        if CommandLine.arguments.contains("--check-live") {
+            let latest = try await MacRelease.fetch()
+            print(latest.version,latest.download!.absoluteString)
+            return
+        }
+        func release(_ tag:String,_ version:String,_ beta:Bool = false) throws -> MacRelease {
+            let obj:[String:Any] = ["tag_name":tag,"draft":false,"prerelease":beta,"assets":[["name":"DeskGrid-macOS-"+version+"-arm64.zip","state":"uploaded"]]]
+            return try JSONDecoder().decode(MacRelease.self,from:JSONSerialization.data(withJSONObject:obj))
+        }
+        let sample = try [release("v2.4.4","2.4.4"),release("macos-v1.5.0","1.5.0"),release("v1.10.0-macos","1.10.0"),release("v1.9.0-macos","1.9.0"),release("v1.11.0-macos","1.11.0",true),release("v1.12.0-macos","1.0.0")]
+        let best = MacRelease.latest(sample)!
+        precondition(best.version == "1.10.0" && best.newer(than:"1.9.0") && !best.newer(than:"1.10.0"))
+        precondition(MacRelease.latest(Array(sample.prefix(2)))?.version == "1.5.0")
+        print("OK stable Mac release selection")
         let tests = CoreTests()
         checkMagnet()
         try checkFiles()

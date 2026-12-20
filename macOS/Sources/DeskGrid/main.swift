@@ -8,6 +8,7 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var mirror = false, paused = false, dragging = false, menuOpen = false
     var panes = [Pane]()
     var link: CADisplayLink?
+    var checkingUpdate = false
     var status: NSStatusItem!
     let guides = Guides()
     let files = Library()
@@ -23,7 +24,7 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if testing { DispatchQueue.main.async { self.verifyClock() } }
     }
     func applicationDidChangeScreenParameters(_ notification: Notification) { if status != nil { rebuild() } }
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true; syncPreferences(menu) }
     func menuDidClose(_ menu: NSMenu) { menuOpen = false; check() }
     func rebuild() {
         link?.invalidate()
@@ -53,7 +54,11 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("恢复分组 · "+p.displayTitle,100+p.kind)
         }
         if menu.items.count > 0 { menu.addItem(.separator()) }
+        item("开机自启",30)
+        item("检查更新…",31)
+        menu.addItem(.separator())
         item("退出桌格",16)
+        syncPreferences(menu)
         status.menu = menu
     }
     func showPanels() {
@@ -75,6 +80,8 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 p.applyOptions()
             }
             return
+        case 30: toggleLogin()
+        case 31: checkUpdates()
         case 16: NSApp.terminate(nil); return
         default: return
         }

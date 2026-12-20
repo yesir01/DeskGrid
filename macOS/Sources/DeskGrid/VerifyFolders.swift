@@ -4,7 +4,7 @@ import DeskGridCore
 extension Host {
     func verifyFolderTabs(_ p: Pane, root: URL, completion: @escaping () -> Void) {
         precondition(testing)
-        precondition(status.menu?.items.map(\.title) == ["退出桌格"])
+        precondition(status.menu?.items.filter { !$0.title.isEmpty }.map(\.title) == ["开机自启","检查更新…","退出桌格"])
         let ref = CGRect(x:0,y:0,width:1470,height:852)
         let frames = (0...4).map { DefaultLayout.frame(for:$0,in:ref) }
         precondition(frames[4] == CGRect(x:29,y:202,width:666,height:552))
