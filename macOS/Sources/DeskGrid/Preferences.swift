@@ -42,11 +42,11 @@ extension Host {
         checkingUpdate = true
         Task { @MainActor in
             defer { self.checkingUpdate = false; self.makeMenu() }
-            let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.6.0"
+            let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.7.0"
             do {
                 let best = try await MacRelease.fetch()
                 if best.newer(than:current), let url = best.download {
-                    if self.notice("发现新版本 \(best.version)","当前版本为 \(current)。下载后请退出桌格，解压并替换「应用程序」中的旧版。","下载更新") {
+                    if self.notice("发现新版本 \(best.version)","当前版本为 \(current)。下载后请退出桌格，打开 DMG，将桌格拖入「应用程序」并替换旧版。","下载更新") {
                         NSWorkspace.shared.open(url)
                     }
                 } else { self.notice("已是最新版本","桌格 macOS \(current)") }

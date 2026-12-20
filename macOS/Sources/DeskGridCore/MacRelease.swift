@@ -7,11 +7,12 @@ public struct MacRelease: Decodable {
     public var version: String {
         if tag_name.hasPrefix("macos-v") { return String(tag_name.dropFirst(7)) }
         if tag_name.hasPrefix("v"), tag_name.hasSuffix("-macos") { return String(tag_name.dropFirst().dropLast(6)) }
+        if tag_name.hasPrefix("v") { return String(tag_name.dropFirst()) }
         return ""
     }
     public var download: URL? {
         guard !draft, !prerelease, version.range(of:#"^[0-9]+\.[0-9]+\.[0-9]+$"#,options:.regularExpression) != nil else { return nil }
-        let name = "DeskGrid-macOS-\(version)-arm64.zip"
+        let name = "DeskGrid-macOS-\(version)-arm64.dmg"
         guard assets.contains(where:{ $0.name == name && $0.state == "uploaded" }) else { return nil }
         return URL(string:"\(Self.base)/download/\(tag_name)/\(name)")
     }

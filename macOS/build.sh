@@ -15,8 +15,8 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>DeskGrid</string>
 <key>CFBundleDisplayName</key><string>桌格</string>
 <key>CFBundleIdentifier</key><string>local.deskgrid.prototype</string>
-<key>CFBundleVersion</key><string>16</string>
-<key>CFBundleShortVersionString</key><string>1.6.0</string>
+<key>CFBundleVersion</key><string>17</string>
+<key>CFBundleShortVersionString</key><string>1.7.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

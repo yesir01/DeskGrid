@@ -1,3 +1,6 @@
 .build/
 DeskGrid.app/
 .DS_Store
+
+/DeskGrid-macOS-*.dmg
+/SHA256SUMS.txt

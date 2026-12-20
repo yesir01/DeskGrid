@@ -1,4 +1,4 @@
-name: DeskGrid macOS 1.6.0
+name: DeskGrid macOS 1.7.0
 on:
   push:
     branches: [main]
@@ -19,17 +19,13 @@ jobs:
           set -eu
           test "$(uname -m)" = arm64
           bash build.sh
-          test "$(plutil -extract CFBundleShortVersionString raw DeskGrid.app/Contents/Info.plist)" = 1.6.0
-          mkdir package
-          ditto DeskGrid.app package/DeskGrid.app
-          cp INSTALL.txt package/首次打开说明.txt
-          ditto -c -k --norsrc package DeskGrid-macOS-1.6.0-arm64.zip
-          shasum -a 256 DeskGrid-macOS-1.6.0-arm64.zip > SHA256SUMS.txt
+          test "$(plutil -extract CFBundleShortVersionString raw DeskGrid.app/Contents/Info.plist)" = 1.7.0
+          bash package-dmg.sh
       - name: Publish macOS package without changing Windows latest
         working-directory: macOS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.6.0-macos DeskGrid-macOS-1.6.0-arm64.zip SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --latest=false --title "桌格 DeskGrid for macOS v1.6.0" \
+          gh release create v1.7.0 DeskGrid-macOS-1.7.0-arm64.dmg SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --latest=false --title "桌格 DeskGrid for macOS v1.7.0" \
             --notes-file INSTALL.txt
