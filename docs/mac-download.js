@@ -15,9 +15,9 @@
       for (const release of releases) {
         if (release.draft || release.prerelease) continue
         const tag = release.tag_name
-        const match = /^v(\d+\.\d+\.\d+)-macos$/.exec(tag) || /^macos-v(\d+\.\d+\.\d+)$/.exec(tag)
+        const match = /^v(\d+\.\d+\.\d+)(?:-macos)?$/.exec(tag) || /^macos-v(\d+\.\d+\.\d+)$/.exec(tag)
         if (!match || match[1].localeCompare(newest, 'en', {numeric: true}) <= 0) continue
-        const name = 'DeskGrid-macOS-' + match[1] + '-arm64.zip'
+        const name = 'DeskGrid-macOS-' + match[1] + '-arm64.dmg'
         if (!release.assets.some(asset => asset.name === name && asset.state === 'uploaded')) continue
         newest = match[1]
         result = {tag, name}
