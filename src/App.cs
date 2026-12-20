@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.4.2";
+    internal const string ReleaseVersion="2.4.3";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -557,6 +557,12 @@ partial class Hub {
         menu.Items.Add(new Forms.ToolStripSeparator());
         TrayCommand(menu,"打开日志文件夹",OpenLogs);
         TrayCommand(menu,Running?"暂停分区":"启用桌面分区",delegate{if(Running)Pause();else Enable();});
+        if(!Program.Test&&!Win.Persisting&&!Win.ManagingIcons&&Win.IconsHidden())
+            TrayCommand(menu,"恢复 Windows 桌面图标并退出",delegate{
+                if(Copies>0){UI.Error("正在处理文件，请在操作完成后退出。");return;}
+                if(Running)Pause();
+                UI.Try(delegate{Win.RestoreRequested();Quit();});
+            });
         TrayCommand(menu,"退出桌格",Quit);
     }
     internal void OpenLogs(){

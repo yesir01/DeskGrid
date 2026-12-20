@@ -23,6 +23,11 @@ static partial class Verification {
         value=1;writes=0;
         Check(!icons.Apply()&&!icons.Restore()&&value==1&&writes==0&&!icons.Owned,"pre-existing user choice to hide icons is preserved");
         value=0;
+        value=0;icons.Apply();
+        bool failed=false;
+        try{icons.Restore(delegate{throw new IOException("Explorer unavailable");});}catch(IOException){failed=true;}
+        Check(failed&&icons.Owned,"retain recovery receipt until Explorer confirms visibility");
+        Check(icons.Restore(delegate{value=1;})&&value==0&&!icons.Owned,"recheck preference after Explorer updates");
         var denied=new IconPreference(path,()=>value,v=>{throw new UnauthorizedAccessException();});
         try{denied.Apply();}catch(UnauthorizedAccessException){}
         Check(denied.Owned&&icons.Restore()&&value==0,"recovery receipt survives an interrupted shell update");

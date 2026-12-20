@@ -98,25 +98,77 @@ partial class Board {
         internal bool Due(long seconds,bool covered){
             if(!covered){Reset();return false;}
             if(since<0)since=seconds;
-            if(done||seconds-since<60||(last>=0&&seconds-last<300))return false;
+            // Re-entering the desktop starts a new quiet period. During
+            // uninterrupted coverage only recheck for large rebounds.
+            if(seconds-since<35||(last>=0&&seconds-last<(done?180:45)))return false;
             return true;
         }
     }
     readonly IdlePeriod idleMemory=new IdlePeriod();
     [DllImport("psapi.dll",SetLastError=true)]static extern bool EmptyWorkingSet(IntPtr process);
+    [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr hwnd,int key,out int value,int size);
+    [DllImport("gdi32.dll")]static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
+    [DllImport("gdi32.dll")]static extern int CombineRgn(IntPtr dst,IntPtr a,IntPtr b,int mode);
+    [DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr obj);
+    // Subtract visible windows above the board, including maximized apps
+    // behind small utility windows. Exclude space between monitors.
+    bool WorkspaceCovered(){
+        IntPtr remaining=CreateRectRgn(0,0,0,0);
+        if(remaining==IntPtr.Zero)return false;
+        try{
+            foreach(var part in Area.Parts){
+                if(ApplyRect(remaining,part,2)==0)return false; // RGN_OR
+            }
+            IntPtr w=Handle;
+            for(int i=0;i<128;i++){
+                w=GetWindow(w,Prev);
+                if(w==IntPtr.Zero||w==Handle)break;
+                if(!Win.IsWindowVisible(w)||Win.IsIconic(w)||(Win.GetWindowLong(w,-20)&0x80020)!=0)continue;
+                DesktopArea.Edges r;int cloaked;
+                if(!DesktopArea.GetWindowRect(w,out r)||!r.Rect.IntersectsWith(Area.Extent)||
+                    DwmGetWindowAttribute(w,14,out cloaked,4)!=0||cloaked!=0)continue;
+                string cls=Win.Class(w);
+                if(cls=="Progman"||cls=="WorkerW"||cls=="Shell_TrayWnd"||cls=="Shell_SecondaryTrayWnd")continue;
+                int result=ApplyRect(remaining,r.Rect,4); // RGN_DIFF
+                if(result<=1)return result==1;
+            }
+            return false;
+        }finally{DeleteObject(remaining);}
+    }
+    static int ApplyRect(IntPtr remaining,PixelRect rect,int mode){
+        var part=CreateRectRgn(rect.Left,rect.Top,rect.Right,rect.Bottom);
+        if(part==IntPtr.Zero)return 0;
+        try{return CombineRgn(remaining,remaining,part,mode);}
+        finally{DeleteObject(part);}
+    }
+    string idleState;
+    bool IdleStatus(string state){
+        if(state!=idleState){
+            idleState=state;
+            Journal.Rate("idle."+state,15000,"Memory","闲置判断 "+state);
+        }
+        return state=="完全遮挡";
+    }
     bool CoveredAndIdle(){
-        if(!IsVisible||IsActive||IsPeek||Moving||Drawing||Sizing!=null||IsMouseOver||IsMouseCaptureWithin||
-            App.Copies!=0||App.Closing||App.SessionLocked||App.ReadingInitial||Area==null||
-            (App.Settings!=null&&App.Settings.IsVisible))return false;
+        if(!IsVisible||IsPeek||Moving||Drawing||Sizing!=null||IsMouseCaptureWithin||
+            App.Copies!=0||App.Closing||App.SessionLocked||App.ReadingInitial||Area==null)
+            return IdleStatus("桌格操作中");
+        if(App.Settings!=null&&App.Settings.IsVisible&&App.Settings.WindowState!=System.Windows.WindowState.Minimized)
+            return IdleStatus("设置可见");
         IntPtr w=Win.GetForegroundWindow();
-        DesktopArea.Edges rect;
-        if(w==IntPtr.Zero||w==Handle||Win.IsIconic(w)||!Win.IsWindowVisible(w)||
-            !DesktopArea.GetWindowRect(w,out rect)||!CoversScreen(Win.Class(w),rect.Rect,Area.Extent))return false;
+        if(w==IntPtr.Zero||w==Handle)return IdleStatus("桌面活动中");
         foreach(var child in Layer.Children){
             var view=child as GroupView;
-            if(view!=null&&(view.InTransition||view.HandingOff||view.HoverOpen))return false;
+            if(view!=null&&(view.InTransition||view.HandingOff||view.HoverOpen))return IdleStatus("分组活动中");
         }
-        return true;
+        // A covered WPF window may retain MouseOver until the next mouse move.
+        // Verify the foreground bounds directly before walking the Z order.
+        DesktopArea.Edges rect;
+        if(!Win.IsIconic(w)&&Win.IsWindowVisible(w)&&DesktopArea.GetWindowRect(w,out rect)&&
+           CoversScreen(Win.Class(w),rect.Rect,Area.Extent)&&(Win.GetWindowLong(w,-20)&0x80020)==0)
+            return IdleStatus("完全遮挡");
+        if(IsActive||IsMouseOver)return IdleStatus("鼠标位于桌格");
+        return IdleStatus(WorkspaceCovered()?"完全遮挡":"未完全遮挡");
     }
     bool reclaimQueued;
     long observedRoll;
@@ -129,7 +181,7 @@ partial class Board {
         int generation=idleMemory.Generation;
         long roll=LastRoll;
         reclaimQueued=true;
-        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(delegate{
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(delegate{
             reclaimQueued=false;
             if(generation!=idleMemory.Generation)return;
             if(roll!=LastRoll||!CoveredAndIdle()||!App.Running){idleMemory.Reset();return;}

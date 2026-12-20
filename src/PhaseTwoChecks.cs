@@ -141,17 +141,17 @@ static partial class Verification {
         d.Show();Drain(90);
         Check(d.Watching&&d.HookCount==3,"show restores one set of WinEvent subscriptions");
         var idle=new Board.IdlePeriod();
-        Check(!idle.Due(0,true)&&!idle.Due(59,true)&&!idle.Due(60,false)&&!idle.Due(61,true)&&
-            !idle.Due(120,true)&&idle.Due(121,true),"occlusion requires a continuous idle minute");
-        idle.Completed(121);
-        Check(!idle.Due(122,false)&&!idle.Due(123,true)&&!idle.Due(183,true)&&idle.Due(421,true),"five minute cooldown");
-        idle.Completed(421);
-        Check(!idle.Due(800,true),"one reclaim per covered interval");
+        Check(!idle.Due(0,true)&&!idle.Due(34,true)&&!idle.Due(35,false)&&!idle.Due(36,true)&&
+            !idle.Due(70,true)&&idle.Due(71,true),"occlusion requires 35 continuous quiet seconds");
+        idle.Completed(71);
+        Check(!idle.Due(72,false)&&!idle.Due(73,true)&&!idle.Due(108,true)&&idle.Due(116,true),"new idle period has a short cooldown");
+        idle.Completed(116);
+        Check(!idle.Due(295,true)&&idle.Due(296,true),"recheck sustained coverage after three minutes");
         idle.Reset();idle.Due(801,true);
         int generation=idle.Generation;
         idle.RetryLater();
-        Check(generation!=idle.Generation&&!idle.Due(862,true)&&!idle.Due(921,true)&&idle.Due(922,true),
-            "skipped trim invalidates queued work and retries after another quiet minute");
+        Check(generation!=idle.Generation&&!idle.Due(862,true)&&!idle.Due(896,true)&&idle.Due(897,true),
+            "skipped trim invalidates queued work and retries only after another quiet period");
         var screen=new PixelRect(-1920,-100,1920,1080);
         Check(Board.CoversScreen("Game",screen,screen)&&Board.CoversScreen("Video",new PixelRect(-1930,-110,1940,1100),screen),
             "full monitor coverage includes exact and oversize windows on a negative monitor");

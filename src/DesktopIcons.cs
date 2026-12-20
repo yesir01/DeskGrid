@@ -28,13 +28,18 @@ sealed class IconPreference {
         if(read()!=1)throw new IOException("无法保存登录图标设置。");
         return true;
     }
-    internal bool Restore(){
+    internal bool Restore(Action verify=null){
         if(!Owned)return false;
         string saved=File.ReadAllText(receipt);
         if(saved!="0"&&saved!="-")throw new InvalidDataException("无法读取原图标偏好。");
         int? before=saved=="0"?(int?)0:null;
         if(read()!=before)write(before);
         if(read()!=before)throw new IOException("原图标偏好尚未恢复。");
+        if(verify!=null){
+            verify();
+            if(read()!=before)write(before);
+            if(read()!=before)throw new IOException("资源管理器尚未恢复原图标设置。");
+        }
         File.Delete(receipt);
         return true;
     }
@@ -108,8 +113,27 @@ static partial class Win {
         try{ClearMarker();}catch(Exception ex){Program.Log(ex);}
     }
     static void ShowOriginal(IntPtr previous,bool owned){
-        IntPtr list=IconList();
-        if(list!=IntPtr.Zero&&(owned||list==previous)&&!IsWindowVisible(list))ShowWindowAsync(list,8);
+        // Explorer applies visibility asynchronously. Keep the recovery
+        // receipt until the current desktop list is actually visible.
+        for(int i=0;i<10;i++){
+            IntPtr list=IconList();
+            if(!owned&&list!=previous)return;
+            if(list!=IntPtr.Zero){
+                if(IsWindowVisible(list)){
+                    System.Threading.Thread.Sleep(60);
+                    if(IconList()==list&&IsWindowVisible(list))return;
+                }else ShowWindowAsync(list,8);
+            }
+            System.Threading.Thread.Sleep(50);
+        }
+        throw new IOException("未能确认 Windows 桌面图标已显示，保留恢复记录。");
+    }
+    internal static void RestoreRequested(){
+        if(Program.Test)return;
+        if(!Preference.Restore(()=>ShowOriginal(IntPtr.Zero,true))){
+            SetIcons(0);
+            ShowOriginal(IntPtr.Zero,true);
+        }
     }
     internal static bool IconsHidden(){
         if(Program.Test)return true;
@@ -121,15 +145,15 @@ static partial class Win {
         try{
             var preference=Preference;
             if(!hide){
-                bool restored=preference.Restore();
-                if(restored||hidden!=IntPtr.Zero)ShowOriginal(hidden,restored);
+                bool restored=preference.Restore(()=>ShowOriginal(hidden,true));
+                if(!restored&&hidden!=IntPtr.Zero)ShowOriginal(hidden,false);
                 hidden=IntPtr.Zero;ClearMarker();return;
             }
             IntPtr list=IconList();
             if(!durable&&preference.Owned)preference.Restore();
             if(list==IntPtr.Zero)return;
             bool visible=IsWindowVisible(list);
-            if(!visible&&hidden!=list&&!preference.Owned)return;
+            if(!visible&&hidden!=list&&!preference.Owned&&ReadIcons()==1)return;
             Arm(list);
             if(durable){
                 try{preference.Apply();}
@@ -141,13 +165,14 @@ static partial class Win {
     static void Recover(string path,bool restore){
         long value;
         IntPtr previous=File.Exists(path)&&long.TryParse(File.ReadAllText(path),out value)?new IntPtr(value):IntPtr.Zero;
-        bool owned=restore&&Preference.Restore();
-        ShowOriginal(previous,owned);File.Delete(path);
+        bool owned=restore&&Preference.Restore(()=>ShowOriginal(previous,true));
+        if(!owned&&previous!=IntPtr.Zero)ShowOriginal(previous,false);
+        File.Delete(path);
     }
     public static void RecoverMarkers(){
         if(Program.Test||!Directory.Exists(Store.Home))return;
         try{
-            if(Preference.Restore())ShowOriginal(IntPtr.Zero,true);
+            Preference.Restore(()=>ShowOriginal(IntPtr.Zero,true));
             foreach(string path in Directory.GetFiles(Store.Home,"icons-*.txt")){
                 int pid;
                 if(int.TryParse(Path.GetFileNameWithoutExtension(path).Substring(6),out pid))Recover(path,false);
