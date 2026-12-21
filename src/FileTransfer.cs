@@ -141,7 +141,7 @@ static partial class Recycle {
             string.Equals(Path.GetPathRoot(p),root,StringComparison.OrdinalIgnoreCase)))return DragDropEffects.Move;
         return allowed&DragDropEffects.Copy;
     }
-    internal static string[] TransferSources(string[] paths,string folder,bool move,IEnumerable<string> roots,out bool duplicate){
+    internal static string[] TransferSources(string[] paths,string folder,bool move,IEnumerable<string> roots,out bool duplicate,bool unique=false){
         duplicate=false;
 #if VERIFY
         CheckFixture(folder);
@@ -168,7 +168,7 @@ static partial class Recycle {
                 duplicate=true;
             }
 #if VERIFY
-            else if(File.Exists(target)||Directory.Exists(target))throw new IOException("验证操作不能覆盖已有项目。");
+            else if(!unique&&(File.Exists(target)||Directory.Exists(target)))throw new IOException("验证操作不能覆盖已有项目。");
 #endif
             list.Add(path);
         }
@@ -180,18 +180,19 @@ static partial class Recycle {
         return false;
     }
     // Finish on this STA before reporting a move to the OLE drag source.
-    internal static bool RunTransfer(Board board,string[] paths,string folder,bool move,Shelf pin){
+    internal static bool RunTransfer(Board board,string[] paths,string folder,bool move,Shelf pin,bool unique=false){
         var app=board.App;
         if(app.Closing||app.Copies!=0||!Absolute(folder))return false;
         folder=Path.GetFullPath(folder);
         if(folder.Length>Path.GetPathRoot(folder).Length)folder=folder.TrimEnd('\\');
         bool duplicate;
-        var sources=TransferSources(paths,folder,move,app.Roots,out duplicate);
+        var sources=TransferSources(paths,folder,move,app.Roots,out duplicate,unique);
         if(sources.Length==0)return false;
         var results=new Guard(false);
         app.Copies++;
         try{
-            bool done=Transfer(board.Handle,sources,folder,move,duplicate,results);
+            bool done=Transfer(board.Handle,sources,folder,move,duplicate||unique,results);
+            if(unique&&results.Created.Where(p=>string.Equals(Path.GetDirectoryName(p),folder,StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).Count()<sources.Length)done=false;
             if(!done)board.Banner("操作取消或部分项目未完成");
             else board.Banner(move?"移动完成":"复制完成");
             return done&&results.Created.Count>0&&(!move||sources.All(Missing));

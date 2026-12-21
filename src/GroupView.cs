@@ -238,7 +238,7 @@ partial class GroupView:Border {
             var mark=new Border{Width=4,Height=13,CornerRadius=new CornerRadius(2),Background=UI.Paint(t.Color!=""?t.Color:(b.Light?"#5059C9":"#BBD4FF"))}.Margin(0,0,7);
             var label=new Border{Child=UI.Row(mark,title),Background=active&&b.Tabs.Count>1?UI.Paint("#FFFFFF",.16):Brushes.Transparent,CornerRadius=new CornerRadius(6),
                 Padding=new Thickness(9,5,9,5),Tag=t,ToolTip=t.Name,Cursor=active?(CanMove?Cursors.SizeAll:Cursors.Arrow):Cursors.Hand,VerticalAlignment=VerticalAlignment.Center};
-            label.DragEnter+=delegate(object sender,DragEventArgs e){if(t!=tab&&e.Data.GetDataPresent(DataFormats.FileDrop))Select(t);};
+            label.DragEnter+=delegate(object sender,DragEventArgs e){if(t!=tab&&Recycle.CanDrop(e.Data))Select(t);};
             tabLabels.Add(label);
             if(active)label.Loaded+=delegate{if(t==tab)label.BringIntoView();};
             tabs.Children.Add(label);

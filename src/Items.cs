@@ -171,21 +171,41 @@ partial class GroupView {
     }
     void Over(object sender,DragEventArgs e){
         e.Handled=true;e.Effects=DragDropEffects.None;
-        if(!e.Data.GetDataPresent(DataFormats.FileDrop))return;
-        if(Portal){
-            var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
-            e.Effects=Recycle.DropEffect(Folder,paths,e.KeyStates,e.AllowedEffects);
-            return;
-        }
-        if(Folded)Expand(true);
-        e.Effects=ReferenceEffect(e.AllowedEffects);
-        Point pt=e.GetPosition(scroll);
-        if(pt.Y>scroll.ActualHeight-22)scroll.LineDown();else if(pt.Y<16)scroll.LineUp();
+        if(!Recycle.CanDrop(e.Data))return;
+        try{
+            if(Portal&&e.Data.GetDataPresent(DataFormats.FileDrop)){
+                var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+                e.Effects=Recycle.DropEffect(Folder,paths,e.KeyStates,e.AllowedEffects);
+                return;
+            }
+            if(Folded)Expand(true);
+            string origin=e.Data.GetDataPresent("DeskGrid.Source",false)?e.Data.GetData("DeskGrid.Source",false) as string:null;
+            bool reference=!Portal&&((origin!=null&&app.S.Manual.Any(t=>t.Id==origin))||(Keyboard.Modifiers&ModifierKeys.Alt)!=0);
+            e.Effects=reference?ReferenceEffect(e.AllowedEffects):e.AllowedEffects&DragDropEffects.Copy;
+            Point pt=e.GetPosition(scroll);
+            if(pt.Y>scroll.ActualHeight-22)scroll.LineDown();else if(pt.Y<16)scroll.LineUp();
+        }catch(Exception ex){Journal.RateWarn("drop.over",5000,"Drop",ex.Message);}
     }
     void Dropped(object sender,DragEventArgs e){
         e.Handled=true;e.Effects=DragDropEffects.None;
-        if(!e.Data.GetDataPresent(DataFormats.FileDrop))return;
-        var paths=e.Data.GetData(DataFormats.FileDrop) as string[];if(paths==null||paths.Length==0)return;
+        try{Receive(e);}
+        catch(Exception ex){
+            e.Effects=DragDropEffects.None;Journal.Error("Drop",ex);
+#if VERIFY
+            throw;
+#else
+            UI.Error("拖入未完成，未要求来源删除原件。\n"+ex.Message+"\n如果来源是压缩包，请确认能正常解压后再试。");
+#endif
+        }
+    }
+    void Receive(DragEventArgs e){
+        string[] paths=null;
+        if(e.Data.GetDataPresent(DataFormats.FileDrop))paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+        if(paths==null||paths.Length==0){
+            if(!Recycle.VirtualDrop(e.Data)||(e.AllowedEffects&DragDropEffects.Copy)==0)return;
+            Recycle.ImportVirtual(board,tab,Portal?Folder:null,e.Data as System.Runtime.InteropServices.ComTypes.IDataObject);
+            e.Effects=DragDropEffects.Copy;return;
+        }
         if(Portal){
             string folder=Folder;
             var effect=Recycle.DropEffect(folder,paths,e.KeyStates,e.AllowedEffects);
@@ -199,6 +219,11 @@ partial class GroupView {
             }catch(Exception ex){UI.Error(ex.Message);}
             return;
         }
+        string source=e.Data.GetDataPresent("DeskGrid.Source",false)?e.Data.GetData("DeskGrid.Source",false) as string:null;
+        if((source==null||!app.S.Manual.Any(t=>t.Id==source))&&(Keyboard.Modifiers&ModifierKeys.Alt)==0){
+            if((e.AllowedEffects&DragDropEffects.Copy)!=0&&Recycle.ImportFiles(board,tab,paths))e.Effects=DragDropEffects.Copy;
+            return;
+        }
         e.Effects=ReferenceEffect(e.AllowedEffects);
         if(e.Effects==DragDropEffects.None)return;
         if(paths.Length==1&&(Keyboard.Modifiers&ModifierKeys.Alt)!=0&&Directory.Exists(paths[0])){app.Create(true,b,null,paths[0]);return;}
@@ -210,7 +235,7 @@ partial class GroupView {
                 break;
             }
         }
-        string source=e.Data.GetData("DeskGrid.Source",false) as string;
+
         if(source==tab.Id&&(before==null||tab.Sort!="默认"))return;
         app.S.DropItems(tab,source,paths,items,before);app.Changed();
         board.Banner(source==tab.Id?"已调整项目顺序":"已固定 "+paths.Length+" 个项目  ·  原文件位置不变");
@@ -236,6 +261,10 @@ partial class GroupView {
         UI.Item(m,"复制文件",()=>CopyFiles()).InputGestureText="Ctrl+C";
         if(Win.IsRecycle(entry))UI.Item(m,"清空回收站…",()=>UI.Later(()=>UI.Try(()=>Win.EmptyRecycle(board.Handle))));
         UI.Item(m,"复制路径",()=>UI.Clip(string.Join(Environment.NewLine,paths)));
+        if(paths.Length>0&&paths.All(IsExternalPin)){
+            var dest=tab;
+            UI.Item(m,"复制到桌面并替换引用",()=>UI.Try(()=>Recycle.ImportFiles(board,dest,paths,true)));
+        }
         if(paths.Length==1)UI.Item(m,"重命名…",()=>RenameItem(entry)).InputGestureText="F2";
         UI.Sep(m);
         var move=UI.Item(m,"固定到分组"+(paths.Length>1?"  ("+paths.Length+")":""));

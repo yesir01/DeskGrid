@@ -51,12 +51,23 @@ static class NewItems {
         string source=Path.GetFullPath(entry.Path).TrimEnd('\\');
         if(Path.GetDirectoryName(source)==null||Recycle.ProtectedPath(source,app.Roots))
             throw new IOException("不能重命名桌面根目录、用户目录或程序所在目录。");
-        var attr=File.GetAttributes(source);
+        FileAttributes attr;
+        try{attr=File.GetAttributes(source);}
+        catch(FileNotFoundException){throw new IOException("找不到原文件，可能已被移动或被压缩软件清理。请刷新分组，或从压缩包重新拖入。");}
+        catch(DirectoryNotFoundException){throw new IOException("原目录已不存在或暂时无法访问，请检查所在目录并刷新分组。");}
+        catch(UnauthorizedAccessException){throw new IOException("没有读取此项目的权限，请检查所在文件夹的访问权限。");}
         if((attr&FileAttributes.System)!=0&&(attr&FileAttributes.Directory)==0)throw new IOException("不能重命名系统项目。");
         if(((attr&FileAttributes.Directory)!=0)!=entry.Dir)throw new IOException("项目已更改，请刷新后重试。");
         return source;
     }
     internal static string Rename(Hub app,Entry entry,string input){
+        try{return RenameCore(app,entry,input);}
+        catch(Exception ex){
+            Journal.Warn("Rename","未完成 类型="+ex.GetType().Name+" HRESULT=0x"+ex.HResult.ToString("X8")+" 目录="+entry.Dir+" 名称长度="+(input??"").Length+" 原因="+ex.Message);
+            throw;
+        }
+    }
+    static string RenameCore(Hub app,Entry entry,string input){
         string source=RenameSource(app,entry);
         bool shortcut=entry.Ext==".lnk"||entry.Ext==".url";
         string suffix=shortcut?Path.GetExtension(entry.Name):"";
@@ -67,20 +78,32 @@ static class NewItems {
             throw new ArgumentException("请输入扩展名前的文件名。");
         string target=Path.Combine(Path.GetDirectoryName(source),name);
         if(source==target)return source;
+
         if(!source.Equals(target,StringComparison.OrdinalIgnoreCase)&&(File.Exists(target)||Directory.Exists(target)))
             throw new IOException(Exists);
         // MoveFileW supports case-only directory renames and never replaces a competing target.
         if(!MoveFile(source,target)){
             int code=Marshal.GetLastWin32Error();
             if(code==183||code==80)throw new IOException(Exists);
-            throw new Win32Exception(code);
+            string reason;
+            switch(code){
+                case 2:case 3:reason="找不到原项目。请刷新分组，临时文件可能已被清理。";break;
+                case 5:reason="访问被拒绝。请检查修改权限，并关闭正在使用该项目的程序。";break;
+                case 32:case 33:reason="文件或文件夹正在被占用，请关闭使用它的程序后重试。";break;
+                case 206:reason="完整路径过长，请缩短名称。";break;
+                default:reason=new Win32Exception(code).Message;break;
+            }
+            throw new IOException(reason+"（Windows 错误 "+code+"）",new Win32Exception(code));
         }
-        app.AfterRename(source,target,entry.Dir);
+        try{app.AfterRename(source,target,entry.Dir);}
+        catch(Exception ex){Journal.Error("Rename.Refresh",ex);throw new IOException("磁盘上的名称已改为 "+name+"，但分组刷新失败，请按 F5 刷新。",ex);}
+        Journal.Info("Rename","已完成 目录="+entry.Dir+" 仅大小写="+source.Equals(target,StringComparison.OrdinalIgnoreCase));
         return target;
     }
     internal static void AskRename(Hub app,Entry entry){
         if(app.Closing||!app.Running)return;
-        string source=RenameSource(app,entry);
+        string source;
+        try{source=RenameSource(app,entry);}catch(Exception ex){Journal.Warn("Rename",ex.Message);throw;}
         var name=new TextBox{Text=entry.Title,MaxLength=255};
         var error=UI.Text("",12,"#AE2A2A");error.TextWrapping=TextWrapping.Wrap;error.Visibility=Visibility.Collapsed;
         name.TextChanged+=delegate{error.Visibility=Visibility.Collapsed;};

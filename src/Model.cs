@@ -243,17 +243,25 @@ public class State {
         order.InsertRange(at,moved);
         tab.Order=order;
     }
+    internal static string Remap(string path,string source,string target,bool directory){
+        if(string.IsNullOrEmpty(path))return path;
+        if(path.Equals(source,StringComparison.OrdinalIgnoreCase)||
+           (directory&&path.StartsWith(source+"\\",StringComparison.OrdinalIgnoreCase)))
+            return target+path.Substring(source.Length);
+        return path;
+    }
     internal bool RenameReferences(string oldPath,string newPath,bool directory){
         bool changed=false;
-        string prefix=oldPath+"\\";
-        foreach(var tab in Manual)foreach(var list in new[]{tab.Pins,tab.Order}){
-            for(int i=0;i<list.Count;i++){
-                var path=list[i];
-                if(!string.Equals(path,oldPath,StringComparison.OrdinalIgnoreCase)&&
-                   !(directory&&path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))continue;
-                string next=newPath+path.Substring(oldPath.Length);
-                if(path==next)continue;
-                list[i]=next;changed=true;
+        foreach(var tab in Groups.SelectMany(g=>g.Tabs)){
+            if(directory){
+                string next=Remap(tab.Folder,oldPath,newPath,true);
+                if(next!=tab.Folder){tab.Folder=next;changed=true;}
+            }
+            foreach(var list in new[]{tab.Pins,tab.Order}){
+                for(int i=0;i<list.Count;i++){
+                    string next=Remap(list[i],oldPath,newPath,directory);
+                    if(next!=list[i]){list[i]=next;changed=true;}
+                }
             }
         }
         return changed;

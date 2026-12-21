@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.IO.Compression;
@@ -34,7 +34,7 @@ static class Archives {
         return (ext==".7z"||ext==".rar"||ext==".tar"||ext==".gz"||ext==".tgz"||ext==".xz"||ext==".bz2")&&
             File.Exists(Path.Combine(Environment.SystemDirectory,Library));
     }
-    sealed class Output {
+    internal sealed class Output {
         internal readonly string Folder;
         internal readonly byte[] Buffer=new byte[65536];
         readonly FileStream zone;
@@ -100,13 +100,21 @@ static class Archives {
         Recycle.CheckFixture(source);Recycle.CheckFixture(folder);
 #endif
         if(!Directory.Exists(folder))throw new DirectoryNotFoundException();
-        var stage=NewItems.Create(folder,".DeskGrid-"+Guid.NewGuid().ToString("N"),NewItems.Kinds[0]);
-        try{
+        Stage(folder,created,delegate(string stage){
             using(var zone=Zone(source,false)){
                 var output=new Output(stage,zone);
                 if(Path.GetExtension(source).Equals(".zip",StringComparison.OrdinalIgnoreCase))ZipRead(source,output);
                 else NativeRead(source,output);
             }
+        });
+    }
+    internal static void Stage(string folder,List<string> created,Action<string> populate){
+#if VERIFY
+        Recycle.CheckFixture(folder);
+#endif
+        var stage=NewItems.Create(folder,".DeskGrid-"+Guid.NewGuid().ToString("N"),NewItems.Kinds[0]);
+        try{
+            populate(stage);
             foreach(var item in Directory.GetFileSystemEntries(stage)){
                 bool dir=Directory.Exists(item);
                 string suffix=dir?"":Path.GetExtension(item),name=Path.GetFileName(item);

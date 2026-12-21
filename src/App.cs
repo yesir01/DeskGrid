@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.4.8";
+    internal const string ReleaseVersion="2.4.9";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -400,7 +400,7 @@ partial class Hub {
     void OnRename(object sender,RenamedEventArgs e){
         UI.Later(delegate{
             if(Closing)return;
-            if(S.RenameReferences(e.OldFullPath,e.FullPath,Directory.Exists(e.FullPath)))Save();
+            if(ApplyRename(e.OldFullPath,e.FullPath,Directory.Exists(e.FullPath)))Save();
             refresh.Again();
         });
     }
@@ -436,8 +436,23 @@ partial class Hub {
             return result;
         });
     }
+    internal bool ApplyRename(string source,string target,bool directory){
+        bool changed=S.RenameReferences(source,target,directory);
+        if(directory&&Desk!=null){
+            foreach(var key in Desk.Folders.Keys.ToArray()){
+                string next=State.Remap(Desk.Folders[key],source,target,true);
+                if(next!=Desk.Folders[key]){Desk.Folders[key]=next;changed=true;}
+            }
+            foreach(var stack in Desk.Back.Values.Concat(Desk.Forward.Values)){
+                var paths=stack.Reverse().Select(p=>State.Remap(p,source,target,true)).ToArray();
+                stack.Clear();foreach(var p in paths)stack.Push(p);
+            }
+            if(changed&&!Program.Test)Watch();
+        }
+        return changed;
+    }
     internal void AfterRename(string source,string target,bool directory){
-        S.RenameReferences(source,target,directory);
+        ApplyRename(source,target,directory);
         Save();
         // A scan already in flight still describes the old filesystem.
         if(busy)discardBeforeRename=true;
