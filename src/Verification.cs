@@ -60,6 +60,8 @@ static partial class Verification {
         w.Left=-16000;w.Top=-16000;w.Show();
     }
     public static int Run(Application application){
+        if(Environment.GetEnvironmentVariable("DESKGRID_FRAMES")=="1")return Frames();
+        if(Environment.GetEnvironmentVariable("DESKGRID_STRESS")=="1")return Stress();
         string data=Path.Combine(Root,"Desktop"),pub=Path.Combine(Root,"Public"),portal=Path.Combine(Root,"Portal");
         var work=Win.Work;
         report.Add(DateTime.Now.ToString("s")+"   DeskGrid "+Updates.VersionText+"   "+work+"   DPI "+Win.Scale*96);

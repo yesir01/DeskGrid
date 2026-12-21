@@ -251,8 +251,8 @@ static partial class Verification {
         }finally{Win.Scale=oldScale;}
     }
     static void CheckMaintenance(){
-        Check(typeof(Program).Assembly.GetName().Version==new Version(2,4,4,0)&&Updates.VersionText=="2.4.4",
-            "assembly 2.4.4.0 matches three-component public release");
+        Check(typeof(Program).Assembly.GetName().Version==new Version(2,4,8,0)&&Updates.VersionText=="2.4.8",
+            "assembly 2.4.8.0 matches three-component public release");
         var root=Path.Combine(Root,"download-fixture");
         Updates.CleanupOldDownloads(root);
         string old=Path.Combine(root,"old"),fresh=Path.Combine(root,"fresh"),busy=Path.Combine(root,"busy");

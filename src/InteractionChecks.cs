@@ -31,6 +31,9 @@ static partial class Verification {
     static void CheckTaskbar(Board d,string phase,List<PixelPoint> pts){
         DesktopArea.Edges actual;
         Check(DesktopArea.GetWindowRect(d.Handle,out actual)&&actual.Rect==d.Area.Extent,phase+" physical HWND = "+actual.Rect);
+        int positionCount=d.PositionEvents;
+        d.Area.Apply(d.Handle);
+        Check(d.PositionEvents==positionCount,phase+" unchanged native region skips reposition");
         bool safe=true;
         IntPtr reg=d.Area.Region(actual.L,actual.T);
         try{

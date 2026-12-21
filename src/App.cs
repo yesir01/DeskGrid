@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.4.4";
+    internal const string ReleaseVersion="2.4.8";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -71,30 +71,28 @@ static class Program {
                 Journal.Snapshot=h.DiagnosticState;
                 app.SessionEnding+=delegate(object o,SessionEndingCancelEventArgs e){Journal.Info("App","系统会话结束："+e.ReasonSessionEnding);h.EndSession();};
                 app.Exit+=delegate(object o,ExitEventArgs e){h.Cleanup();Journal.Stop("程序退出，代码 "+e.ApplicationExitCode);};
-                DateTime lastRecovery=DateTime.MinValue;
-                app.DispatcherUnhandledException+=delegate(object obj,DispatcherUnhandledExceptionEventArgs e){
-                    Log(e.Exception);e.Handled=true;
-                    var com=e.Exception as System.Runtime.InteropServices.COMException;
-                    bool lowMem=e.Exception is OutOfMemoryException||
-                        (com!=null&&(com.ErrorCode==unchecked((int)0x88980003)||com.ErrorCode==unchecked((int)0x8007000E)));
-                    if(lowMem&&h!=null&&!h.Closing&&(DateTime.UtcNow-lastRecovery).TotalSeconds>60){
-                        lastRecovery=DateTime.UtcNow;
-                        Journal.Warn("App","内存或渲染资源不足，切换为软件渲染并释放缓存");
-                        try{
-                            System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
-                            SoftwareOnly=true;Material.Reset();h.Icons.ClearCache();Hub.CompactMemory();
-                            if(h.Running&&h.Desk!=null)UI.Later(()=>h.Desk.SchedulePosition());
-                            return;
-                        }catch(Exception recEx){Log(recEx);}
-                    }
-                    Journal.Error("App","未处理的界面异常，桌面分区已暂停");
-                    if(h!=null)h.Running=false;
-                    if(h!=null&&h.Desk!=null)h.Desk.Hide();
-                    Win.NativeIcons(false);
-                    UI.Error("操作未完成，已暂停并尝试还原桌面图标。\n"+e.Exception.Message);
-                };
-                h.Signal=signal;h.Start();
-                return app.Run();
+                using(var guard=new RenderGuard(h)){
+                    bool renderFailed=false;
+                    app.DispatcherUnhandledException+=delegate(object obj,DispatcherUnhandledExceptionEventArgs e){
+                        Log(e.Exception);e.Handled=true;
+                        var com=e.Exception as System.Runtime.InteropServices.COMException;
+                        bool lowMem=e.Exception is OutOfMemoryException||
+                            (com!=null&&(com.ErrorCode==unchecked((int)0x88980003)||com.ErrorCode==unchecked((int)0x8007000E)));
+                        if(lowMem)guard.NoteException(e.Exception);
+                        if(lowMem&&renderFailed&&!h.Running)return;
+                        if(lowMem&&h!=null&&!h.Closing&&!SoftwareOnly){
+                            try{if(guard.Fallback())return;}catch(Exception recEx){Log(recEx);}
+                        }
+                        if(lowMem)renderFailed=true;
+                        Journal.Error("App","未处理的界面异常，桌面分区已暂停");
+                        if(h!=null)h.Running=false;
+                        Win.NativeIcons(false);
+                        if(h!=null&&h.Desk!=null)h.Desk.Hide();
+                        UI.Error("操作未完成，已暂停并尝试还原桌面图标。\n"+e.Exception.Message);
+                    };
+                    h.Signal=signal;h.Start();
+                    return app.Run();
+                }
             }
         }catch(Exception ex){
             Log(ex);if(owner){LoginFrame.Close();Win.NativeIcons(false);}if(!Test)UI.Error("启动失败\n"+ex.Message);return 1;

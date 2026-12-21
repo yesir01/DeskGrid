@@ -18,6 +18,17 @@ static partial class Verification {
         public override string ToString(){throw new InvalidOperationException();}
     }
     static void JournalChecks(){
+        Check(SurfaceHistory.Suspect(13526,-10,716,19,788).Contains("图形资源")&&
+            SurfaceHistory.Suspect(512,460,0,19,1200).Contains("托管堆")&&
+            SurfaceHistory.Suspect(512,0,0,19,1200).Contains("非托管")&&
+            SurfaceHistory.Suspect(0,0,0,19,200).Contains("系统提交")&&
+            SurfaceHistory.Suspect(0,0,0,19,3000).Contains("证据不足"),"incident attribution distinguishes five evidence patterns");
+        Check(SurfaceHistory.Matches(14315-789,807-91,19)&&SurfaceHistory.Matches(44890-38529,2400-2071,19)&&
+            !SurfaceHistory.Matches(500,2,19)&&!SurfaceHistory.Matches(420,100,19)&&!SurfaceHistory.Matches(300,16,19),
+            "surface growth matches historical GDI slope and ignores unrelated allocations");
+        Check(!RenderGuard.Excess(789,91)&&!RenderGuard.Excess(1257,186)&&
+            RenderGuard.Excess(1600,160)&&RenderGuard.Excess(14315,807)&&RenderGuard.Excess(4096,0),
+            "render guard detects excessive private commit with or without GDI metrics");
         string checks=Path.Combine(Path.GetDirectoryName(Win.Exe),"checks");
         Check(Program.Test&&Path.GetDirectoryName(Root)==checks&&Path.GetFileName(Root).StartsWith("run-")&&
             Journal.Running&&Journal.Folder==Path.Combine(Root,"Logs"),"journal runs in the private verification profile");

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -116,6 +116,11 @@ static class Journal {
         }catch{}
     }
     // Event counters appear as per-interval deltas in the heartbeat, revealing loops.
+    internal static int Total(string key){int n;return counters.TryGetValue(key,out n)?n:0;}
+    internal static long AvailableCommit(){
+        var m=new MemoryStatus{Length=(uint)Marshal.SizeOf(typeof(MemoryStatus))};
+        return GlobalMemoryStatusEx(ref m)?(long)(m.AvailPage>>20):-1;
+    }
     public static void Count(string key){
         try{if(key!=null)counters.AddOrUpdate(key,1,(k,v)=>v+1);}catch{}
     }
@@ -293,15 +298,25 @@ static class Journal {
             return string.Join(" ",parts);
         }
     }
-    internal static void SnapshotFromUi(){
+    internal static void CaptureIncident(string id){
+        ThreadPool.QueueUserWorkItem(delegate{
+            try{
+                SnapshotFromUi(id+" ");
+                string gpu=Gpu.Describe();
+                Warn("Incident",id+(string.IsNullOrEmpty(gpu)?" GPU计数不可用":gpu));
+            }catch(Exception ex){Warn("Incident",id+" 快照异常 "+ex.GetType().Name);}
+        });
+    }
+    internal static void SnapshotFromUi(){SnapshotFromUi("");}
+    static void SnapshotFromUi(string prefix){
         var d=ui;var s=Snapshot;
         if(d==null||s==null||d.HasShutdownStarted)return;
         try{
             var op=d.BeginInvoke(DispatcherPriority.Send,new Func<string>(delegate{
                 try{return s();}catch(Exception ex){return "快照失败："+ex.GetType().Name;}
             }));
-            if(op.Wait(TimeSpan.FromMilliseconds(1500))==DispatcherOperationStatus.Completed)Info("State",(string)op.Result);
-            else{op.Abort();Warn("State","界面线程繁忙，1.5 秒内未返回状态快照");}
+            if(op.Wait(TimeSpan.FromMilliseconds(1500))==DispatcherOperationStatus.Completed)Info("State",prefix+(string)op.Result);
+            else{op.Abort();Warn("State",prefix+"界面线程繁忙，1.5 秒内未返回状态快照");}
         }catch(Exception ex){RateWarn("journal.snapshot",60000,"State","快照失败："+ex.Message);}
     }
 
@@ -310,7 +325,9 @@ static class Journal {
     static class Gpu {
         static List<PerformanceCounter> shared,dedicated;
         static int age;
-        internal static string Describe(){
+        static readonly object gate=new object();
+        internal static string Describe(){lock(gate)return ReadUsage();}
+        static string ReadUsage(){
             try{
                 if(shared==null||age++%60==0)Open();
                 if(shared.Count==0)return "";

@@ -17,6 +17,8 @@ using System.Runtime.InteropServices;
 namespace DeskGrid {
 partial class Board:Window {
     internal long LastRoll;
+    internal volatile int PositionEvents,ResizeEvents,PaintEvents;
+    internal volatile int SurfaceMiB;
     internal Hub App;
     public State S{get{return App.S;}}
     public bool IsPeek,Hidden,Drawing,Revealed;
@@ -145,6 +147,9 @@ partial class Board:Window {
         Position();
     }
     internal IntPtr Messages(IntPtr w,int msg,IntPtr wp,IntPtr lp,ref bool handled){
+        if(msg==0x47)PositionEvents++;
+        else if(msg==5)ResizeEvents++;
+        else if(msg==15)PaintEvents++;
         // Normal desktop use must never raise the board above application windows.
         if(msg==0x0046&&!IsPeek&&!placing&&lp!=IntPtr.Zero){
             var pos=(WinPos)Marshal.PtrToStructure(lp,typeof(WinPos));
@@ -198,6 +203,7 @@ partial class Board:Window {
         if(DraggingGroups||Sizing!=null)CancelPointer();
         if(Area==null||Area.Signature!=area.Signature)
             Journal.Info("Board","桌面区域 "+(Area==null?"(初始)":Area.Signature)+" → "+area.Signature+"  窗口像素 "+area.Extent.Width+"x"+area.Extent.Height);
+        SurfaceMiB=(int)(((long)area.Extent.Width*area.Extent.Height*4+524288)>>20);
         Area=area;Bounds=DesktopArea.Logical(Area.Extent);
         root.Clip=Area.Clip();
         Left=Bounds.Left;Top=Bounds.Top;Width=Bounds.Width;Height=Bounds.Height;

@@ -12,7 +12,7 @@
 
 ## 安装与更新
 
-**2.4.4**　降低登录自启时的物理内存占用，复用未变化的壁纸和分组，保留硬件加速与原有悬停动画。
+**2.4.8**　增加内存异常时间线。右键托盘图标打开日志文件夹，搜索 `Incident`，再按同一编号查看触发前约 6 秒的采样、初步判断和随后 15 秒内的恢复情况。正常使用保留硬件加速和原有悬停动画。
 
 1. 在最新正式版的附件中下载 `DeskGrid-Setup-版本号-x64.exe`。需要 Windows x64 和 .NET Framework 4.8。本版未做 Authenticode 签名，请确认下载来源。
 2. 双击安装程序，在当前账户下选择安装位置。已有 1.x 便携版时，先从托盘退出，再选择原目录。
@@ -56,7 +56,7 @@
 
 ## 发布新版
 
-维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.4.4`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
+维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.4.8`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
 
 ```powershell
 $v = (Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
@@ -64,4 +64,4 @@ if ($v -notmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') { th
 gh release create "v$v" ".\DeskGrid-Setup-$v-x64.exe" --repo yesir01/DeskGrid --target (git rev-parse HEAD) --title "桌格 DeskGrid $v" --notes-file .\checks\release-notes.md --latest
 ```
 
-运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.4.4`。请保留安装包的原始文件名。
+运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.4.8`。请保留安装包的原始文件名。

@@ -105,6 +105,8 @@ sealed class DesktopArea {
             return union;
         }catch{DeleteObject(union);throw;}
     }
+    [DllImport("user32.dll")]static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
+    [DllImport("gdi32.dll")]static extern bool EqualRgn(IntPtr a,IntPtr b);
     public void Apply(IntPtr h){
         if(h==IntPtr.Zero||Win.IsIconic(h))return;
         Edges actual;
@@ -116,6 +118,17 @@ sealed class DesktopArea {
             if(!GetWindowRect(h,out actual))return;
         }
         var union=Region(actual.L,actual.T);
+        // SetWindowRgn sends WM_WINDOWPOSCHANGED even when the shape is identical.
+        // Read the real HWND region so external resets are still repaired.
+        var current=CreateRectRgn(0,0,0,0);
+        if(current!=IntPtr.Zero){
+            try{
+                if(GetWindowRgn(h,current)>0&&EqualRgn(current,union)){
+                    DeleteObject(union);return;
+                }
+            }finally{DeleteObject(current);}
+        }
+        Journal.Count("Area.SetRegion");
         // Ownership transfers to the OS on success.
         if(SetWindowRgn(h,union,true)==0){DeleteObject(union);throw new InvalidOperationException("无法排除任务栏，桌面分区已停止。");}
     }
