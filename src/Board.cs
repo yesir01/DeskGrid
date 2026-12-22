@@ -97,7 +97,7 @@ partial class Board:Window {
             Area.Apply(Handle);
         };
         InitSurface();
-        Closed+=delegate{foreach(var view in Layer.Children.OfType<GroupView>())view.Retire();Compositor.Dispose();};
+        Closed+=delegate{if(repaint!=null)repaint.Stop();foreach(var view in Layer.Children.OfType<GroupView>())view.Retire();Compositor.Dispose();};
         Activated+=delegate{if(!IsPeek)UI.Later(Lower);};
         ContentRendered+=delegate{
             if(!IsVisible)return;
@@ -146,10 +146,52 @@ partial class Board:Window {
         };
         Position();
     }
+    [DllImport("user32.dll")] static extern bool ValidateRect(IntPtr hwnd,IntPtr rect);
+    [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr hwnd,IntPtr rect,bool erase);
+    DispatcherTimer repaint;
+    int paintStart,paintCount,merged;
+    internal static bool PaintBurst(int now,ref int start,ref int count){
+        if(count==0||unchecked((uint)(now-start))>=60){start=now;count=0;}
+        return ++count>=5;
+    }
+    // WM_PAINT storms can enqueue multiple full layered surfaces per frame.
+    // Only defer redundant paints. Never throttle CompositionTarget.Rendering.
+    bool MergePaint(IntPtr hwnd){
+        bool burst=PaintBurst(Environment.TickCount,ref paintStart,ref paintCount);
+        if(!burst&&(repaint==null||!repaint.IsEnabled))return false;
+        if(!ValidateRect(hwnd,IntPtr.Zero))return false;
+        merged++;
+        if(repaint==null){
+            repaint=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(64)};
+            repaint.Tick+=delegate{
+                repaint.Stop();paintCount=0;
+                int n=merged;merged=0;
+                if(!IsVisible||App.Closing||HwndSource.FromHwnd(Handle)==null)return;
+                InvalidateRect(Handle,IntPtr.Zero,false);
+                Journal.RateWarn("paint.merge",5000,"Board","合并密集重绘 "+n+" 次");
+            };
+        }
+        if(!repaint.IsEnabled)repaint.Start();
+        return true;
+    }
+    internal void RecoverSurface(){
+        foreach(var view in Layer.Children.OfType<GroupView>().ToList())view.ResetSurface();
+        Compositor.Dispose();
+        Layer.InvalidateVisual();
+        InvalidateRect(Handle,IntPtr.Zero,false);
+        Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(delegate{
+            if(!IsVisible||App.Closing||Moving||Mouse.Captured!=null)return;
+            Mouse.Synchronize();
+            foreach(var view in Layer.Children.OfType<GroupView>().ToList())view.RecoverHover();
+        }));
+    }
     internal IntPtr Messages(IntPtr w,int msg,IntPtr wp,IntPtr lp,ref bool handled){
         if(msg==0x47)PositionEvents++;
         else if(msg==5)ResizeEvents++;
-        else if(msg==15)PaintEvents++;
+        else if(msg==15){
+            PaintEvents++;
+            if(w==Handle&&w!=IntPtr.Zero&&MergePaint(w)){handled=true;return IntPtr.Zero;}
+        }
         // Normal desktop use must never raise the board above application windows.
         if(msg==0x0046&&!IsPeek&&!placing&&lp!=IntPtr.Zero){
             var pos=(WinPos)Marshal.PtrToStructure(lp,typeof(WinPos));

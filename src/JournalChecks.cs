@@ -18,6 +18,11 @@ static partial class Verification {
         public override string ToString(){throw new InvalidOperationException();}
     }
     static void JournalChecks(){
+        int start=0,count=0;
+        for(int i=0;i<12;i++)Check(!Board.PaintBurst(i*16,ref start,ref count),"ordinary paints pass through");
+        for(int i=0;i<5;i++)Check(Board.PaintBurst(500+i*6,ref start,ref count)==(i==4),"merge only burst tail");
+        Check(!Board.PaintBurst(600,ref start,ref count)&&SurfaceHistory.SurfaceRatio(1379,66,19)&&
+            !SurfaceHistory.SurfaceRatio(512,6,19),"reset paint window and reject unrelated growth");
         Check(SurfaceHistory.Suspect(13526,-10,716,19,788).Contains("图形资源")&&
             SurfaceHistory.Suspect(512,460,0,19,1200).Contains("托管堆")&&
             SurfaceHistory.Suspect(512,0,0,19,1200).Contains("非托管")&&

@@ -15,7 +15,10 @@ sealed class SurfaceHistory {
     readonly Point[] ring=new Point[24];
     int next,count;
     internal static bool Matches(long delta,long objects,int surface){
-        if(surface<1||objects<12||delta<384)return false;
+        return objects>=12&&delta>=384&&SurfaceRatio(delta,objects,surface);
+    }
+    internal static bool SurfaceRatio(long delta,long objects,int surface){
+        if(surface<1||objects<=0)return false;
         long expected=objects*surface;
         return delta*10>=expected*8&&delta*10<=expected*12;
     }
@@ -31,6 +34,13 @@ sealed class SurfaceHistory {
             var prev=ring[(next+ring.Length-4)%ring.Length];
             rising=prev.Gdi!=0&&unchecked((uint)(p.Time-prev.Time))<=1800&&
                 p.Managed-prev.Managed<64&&Matches(mb-prev.Private,(long)gdi-prev.Gdi,d.SurfaceMiB);
+        }
+        if(!rising&&count>0&&mb>=512){
+            var prev=Ago(0);
+            long objects=(long)gdi-prev.Gdi,delta=mb-prev.Private;
+            rising=prev.Gdi>0&&unchecked((uint)(p.Time-prev.Time))<=600&&
+                p.Paint-prev.Paint>=4&&p.Managed-prev.Managed<32&&objects>=6&&delta>=128&&
+                SurfaceRatio(delta,objects,d.SurfaceMiB);
         }
         ring[next]=p;next=(next+1)%ring.Length;
         count=Math.Min(count+1,ring.Length);

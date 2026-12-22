@@ -20,7 +20,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.4.9";
+    internal const string ReleaseVersion="2.5.0";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -400,6 +400,7 @@ partial class Hub {
     void OnRename(object sender,RenamedEventArgs e){
         UI.Later(delegate{
             if(Closing)return;
+            if(busy)discardBeforeRename=true;
             if(ApplyRename(e.OldFullPath,e.FullPath,Directory.Exists(e.FullPath)))Save();
             refresh.Again();
         });
@@ -456,6 +457,13 @@ partial class Hub {
         Save();
         // A scan already in flight still describes the old filesystem.
         if(busy)discardBeforeRename=true;
+        try{
+            if(Running&&Desk!=null&&!WaitingForIcons){
+                // Update the live tiles before the asynchronous desktop scan finishes.
+                foreach(var view in Desk.Layer.Children.OfType<GroupView>().ToList())
+                    view.ShowRename(source,target);
+            }
+        }catch(Exception ex){Journal.Error("Rename.Preview",ex);}
         Scan();
     }
     bool discardBeforeRename;

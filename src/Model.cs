@@ -53,15 +53,24 @@ public class Entry {
     public long Bytes;
     public DateTime Modified,Created;
     public Entry(string file,bool auto=false) {
-        Path=file; Auto=auto; Name=System.IO.Path.GetFileName(file.TrimEnd('\\'));
-        if(string.IsNullOrEmpty(Name))Name=file;
-        FileAttributes a=File.GetAttributes(file);
-        Dir=(a&FileAttributes.Directory)!=0;
-        Ext=Dir?"":System.IO.Path.GetExtension(Name).ToLowerInvariant();
-        Title=(Ext==".lnk"||Ext==".url")?System.IO.Path.GetFileNameWithoutExtension(Name):Name;
+        Auto=auto;
+        Dir=(File.GetAttributes(file)&FileAttributes.Directory)!=0;
+        SetPath(file);
         FileSystemInfo fi=Dir?(FileSystemInfo)new DirectoryInfo(file):new FileInfo(file);
         Modified=fi.LastWriteTime; Created=fi.CreationTime;
         if(!Dir)Bytes=((FileInfo)fi).Length;
+    }
+    internal Entry WithPath(string file){
+        var copy=(Entry)MemberwiseClone();
+        copy.Destination=null;
+        copy.SetPath(file);
+        return copy;
+    }
+    void SetPath(string file){
+        Path=file;Name=System.IO.Path.GetFileName(file.TrimEnd('\\'));
+        if(string.IsNullOrEmpty(Name))Name=file;
+        Ext=Dir?"":System.IO.Path.GetExtension(Name).ToLowerInvariant();
+        Title=(Ext==".lnk"||Ext==".url")?System.IO.Path.GetFileNameWithoutExtension(Name):Name;
     }
     public string Target(){
         if(Destination==null)Destination=Ext==".lnk"?Win.LinkTarget(Path,Modified):Path;

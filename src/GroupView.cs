@@ -478,9 +478,30 @@ partial class GroupView:Border {
             });
         });
     }
+    internal void ShowRename(string source,string target){
+        if(wrap==null)return;
+        int index=items.FindIndex(e=>string.Equals(e.Path,source,StringComparison.OrdinalIgnoreCase));
+        if(index<0)return;
+        if(Portal)version++;
+        var next=new List<Entry>(items);
+        next[index]=items[index].WithPath(target);
+        ApplyItems(next);
+        Journal.Count("Rename.TileUpdated");
+    }
+    internal void ResetSurface(){
+        ReleaseHandoff();
+        if(InTransition||Composing)Expand(expanded);
+        board.Compositor.Forget(this);
+        var previous=CacheMode as BitmapCache;
+        CacheMode=null;
+        if(!Hover&&previous!=null)CacheMode=new BitmapCache(previous.RenderAtScale){SnapsToDevicePixels=true};
+        else CacheTitle();
+        InvalidateVisual();
+    }
     void Filter(){
         if(wrap==null)return;
-        // Do not retain a pre-rename bitmap after a tile list changes.
+        // Also drop the outgoing native image if the item changed during handoff.
+        ReleaseHandoff();
         board.Compositor.Forget(this);
         if(Composing)Expand(expanded);
         if(CacheMode is BitmapCache){

@@ -31,7 +31,8 @@ sealed class RenderGuard : IDisposable {
         Journal.Error("Incident",id+" 渲染异常 "+ex.GetType().Name+" HRESULT=0x"+ex.HResult.ToString("X8")+"，详见同时间异常栈");
     }
     volatile bool stopped,temporary;
-    int stable,high;
+    int stable,high,cooldown=20;
+    long restoredAt;
     public RenderGuard(Hub h,bool monitor=true){
         hub=h;ui=Dispatcher.CurrentDispatcher;
         timer=new Timer(Sample,null,monitor?250:Timeout.Infinite,250);
@@ -93,7 +94,7 @@ sealed class RenderGuard : IDisposable {
         if(!restore)stable=0;
         if(!Excess(mb,gdi))high=0;
         if(restore){
-            if(++stable<20)return;
+            if(++stable<cooldown)return;
             stable=0;
         }else{
             if(!Excess(mb,gdi)&&(!rising||temporary))return;
@@ -113,6 +114,8 @@ sealed class RenderGuard : IDisposable {
                     if(source==null||source.CompositionTarget==null)return;
                     source.CompositionTarget.RenderMode=RenderMode.Default;
                     temporary=false;
+                    restoredAt=Stopwatch.GetTimestamp();
+                    hub.Desk.RecoverSurface();
                     Journal.Info("RenderGuard",IncidentId+" 内存稳定，桌面窗口恢复默认加速");
                 }else if(hub.Running){
                     Journal.Warn("RenderGuard",IncidentId+" 私有提交 "+mb+"MB GDI "+gdi);
@@ -131,9 +134,12 @@ sealed class RenderGuard : IDisposable {
         if(source==null||source.CompositionTarget==null)return false;
         // Reset the layered surface without changing process-wide rendering,
         // the group cache policy, animation clock or DirectComposition settings.
+        cooldown=restoredAt!=0&&Stopwatch.GetTimestamp()-restoredAt<Stopwatch.Frequency*60L?
+            Math.Min(1200,cooldown*6):20;
         temporary=true;
         source.CompositionTarget.RenderMode=RenderMode.SoftwareOnly;
-        Journal.Warn("RenderGuard",IncidentId+" 暂时切换桌面窗口渲染，等待内存恢复");
+        hub.Desk.RecoverSurface();
+        Journal.Warn("RenderGuard",IncidentId+" 暂时切换桌面窗口渲染，等待稳定至少 "+cooldown/4+" 秒");
         return true;
     }
     public void Dispose(){stopped=true;timer.Dispose();}

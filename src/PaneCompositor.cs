@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
@@ -81,7 +81,7 @@ sealed class PaneCompositor : IDisposable {
         if(active!=0)return;
         if(scheduled){CompositionTarget.Rendering-=QueueFrame;scheduled=false;}
         if(batch!=null){batch.Abort();batch=null;}
-        starting.Clear();stack.Clear();
+        starting.Clear();stack.Clear();returning.Clear();Exchange=false;
         while(recent.Count>0)Evict(0);
         Drop(ref root);Drop(ref target);Drop(ref device);Drop(ref context);
     }
