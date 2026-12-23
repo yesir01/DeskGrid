@@ -19,6 +19,10 @@ partial class Board:Window {
     internal long LastRoll;
     internal volatile int PositionEvents,ResizeEvents,PaintEvents;
     internal volatile int SurfaceMiB;
+    internal bool SoftwareSurface;
+    internal bool UsingSoftware{
+        get{return SoftwareSurface||Program.SoftwareOnly||RenderOptions.ProcessRenderMode==RenderMode.SoftwareOnly;}
+    }
     internal Hub App;
     public State S{get{return App.S;}}
     public bool IsPeek,Hidden,Drawing,Revealed;
@@ -175,10 +179,14 @@ partial class Board:Window {
         return true;
     }
     internal void RecoverSurface(){
+        if(repaint!=null)repaint.Stop();
+        paintCount=0;merged=0;
         foreach(var view in Layer.Children.OfType<GroupView>().ToList())view.ResetSurface();
         Compositor.Dispose();
         Layer.InvalidateVisual();
-        InvalidateRect(Handle,IntPtr.Zero,false);
+        if(IsLoaded)UpdateLayout();
+        GroupView.CompleteLiveFrame();
+        if(Handle!=IntPtr.Zero)InvalidateRect(Handle,IntPtr.Zero,false);
         Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(delegate{
             if(!IsVisible||App.Closing||Moving||Mouse.Captured!=null)return;
             Mouse.Synchronize();

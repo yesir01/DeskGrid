@@ -12,6 +12,8 @@
 
 ## 安装与更新
 
+**2.5.1**　修复打开设置窗口后与分层桌面窗口冲突触发密集重绘、导致渲染模式反复切换及悬停分组画面无法展开的问题。临时软件渲染期间不再创建位图缓存，并在恢复默认加速后留出稳定期避免误判。
+
 **2.5.0**　重命名后立即更新分组中的文件名。桌面窗口密集重绘时合并请求，降低图形资源快速累积的风险。渲染模式切换后重新检查鼠标悬停状态。
 
 **2.4.9**　从压缩包或外部目录拖入普通分组会在用户桌面创建副本。同名项目自动改名，原件保留。已有外部固定项可右键选择「复制到桌面并替换引用」。
@@ -58,7 +60,7 @@
 
 ## 发布新版
 
-维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.5.0`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
+维护者修改 `src/App.cs` 中的 `Program.ReleaseVersion`。发布版本统一使用三段数字，依次为主版本号、次版本号和补丁号，例如 `2.5.1`。构建、测试后推送对应提交。使用 GitHub CLI 发布该提交和对应安装包。
 
 ```powershell
 $v = (Get-Item .\DeskGrid.exe).VersionInfo.FileVersion
@@ -66,4 +68,4 @@ if ($v -notmatch '\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') { th
 gh release create "v$v" ".\DeskGrid-Setup-$v-x64.exe" --repo yesir01/DeskGrid --target (git rev-parse HEAD) --title "桌格 DeskGrid $v" --notes-file .\checks\release-notes.md --latest
 ```
 
-运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.5.0`。请保留安装包的原始文件名。
+运行前请将新版说明保存到 `checks\release-notes.md`。应用只识别此仓库的最新正式版，标签示例为 `v2.5.1`。请保留安装包的原始文件名。

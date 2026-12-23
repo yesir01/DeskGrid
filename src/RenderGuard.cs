@@ -31,8 +31,12 @@ sealed class RenderGuard : IDisposable {
         Journal.Error("Incident",id+" 渲染异常 "+ex.GetType().Name+" HRESULT=0x"+ex.HResult.ToString("X8")+"，详见同时间异常栈");
     }
     volatile bool stopped,temporary;
-    int stable,high,cooldown=20;
+    int stable,high,cooldown=20,resetHistory;
     long restoredAt;
+    internal const long SettleSeconds=2;
+    internal static bool Settling(long restoredAt,long now,long frequency){
+        return restoredAt!=0&&now-restoredAt<frequency*SettleSeconds;
+    }
     public RenderGuard(Hub h,bool monitor=true){
         hub=h;ui=Dispatcher.CurrentDispatcher;
         timer=new Timer(Sample,null,monitor?250:Timeout.Infinite,250);
@@ -48,9 +52,12 @@ sealed class RenderGuard : IDisposable {
                 long mb=p.PrivateMemorySize64>>20;
                 uint gdi=GetGuiResources(p.Handle,0);
                 var board=hub.Desk;
+                if(Interlocked.Exchange(ref resetHistory,0)!=0)history.Clear();
+                bool settling=!temporary&&Settling(Volatile.Read(ref restoredAt),Stopwatch.GetTimestamp(),Stopwatch.Frequency);
                 bool rising=history.Record(board,mb,gdi);
+                if(settling)rising=false;
                 bool fault=Interlocked.Exchange(ref exceptionPending,0)!=0;
-                bool begin=board!=null&&!tracking&&(fault||rising||Excess(mb,gdi)||history.Jump());
+                bool begin=board!=null&&!tracking&&(fault||rising||Excess(mb,gdi)||(!settling&&history.Jump()));
                 if(begin){
                     EnsureId();tracking=true;
                     step=0;started=Environment.TickCount;peak=mb;
@@ -112,9 +119,11 @@ sealed class RenderGuard : IDisposable {
                     if(!temporary||Stopwatch.GetTimestamp()-hub.Desk.LastRoll<Stopwatch.Frequency)return;
                     var source=HwndSource.FromHwnd(hub.Desk.Handle);
                     if(source==null||source.CompositionTarget==null)return;
+                    hub.Desk.SoftwareSurface=false;
                     source.CompositionTarget.RenderMode=RenderMode.Default;
                     temporary=false;
-                    restoredAt=Stopwatch.GetTimestamp();
+                    Volatile.Write(ref restoredAt,Stopwatch.GetTimestamp());
+                    Interlocked.Exchange(ref resetHistory,1);
                     hub.Desk.RecoverSurface();
                     Journal.Info("RenderGuard",IncidentId+" 内存稳定，桌面窗口恢复默认加速");
                 }else if(hub.Running){
@@ -134,9 +143,12 @@ sealed class RenderGuard : IDisposable {
         if(source==null||source.CompositionTarget==null)return false;
         // Reset the layered surface without changing process-wide rendering,
         // the group cache policy, animation clock or DirectComposition settings.
-        cooldown=restoredAt!=0&&Stopwatch.GetTimestamp()-restoredAt<Stopwatch.Frequency*60L?
+        long restored=Volatile.Read(ref restoredAt);
+        cooldown=restored!=0&&Stopwatch.GetTimestamp()-restored<Stopwatch.Frequency*60L?
             Math.Min(1200,cooldown*6):20;
         temporary=true;
+        hub.Desk.SoftwareSurface=true;
+        Interlocked.Exchange(ref resetHistory,1);
         source.CompositionTarget.RenderMode=RenderMode.SoftwareOnly;
         hub.Desk.RecoverSurface();
         Journal.Warn("RenderGuard",IncidentId+" 暂时切换桌面窗口渲染，等待稳定至少 "+cooldown/4+" 秒");

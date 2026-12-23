@@ -47,7 +47,7 @@ partial class GroupView {
         return false;
     }
     bool Compose(double start,double end,double ms,bool fresh){
-        if(Program.SoftwareOnly||SharedLane()||board.CompositionFailed||board.Handle==IntPtr.Zero||!IsLoaded||!CacheFits(Width,Height))return false;
+        if(board.UsingSoftware||SharedLane()||board.CompositionFailed||board.Handle==IntPtr.Zero||!IsLoaded||!CacheFits(Width,Height))return false;
         try{
             if(fresh||!IsArrangeValid)UpdateLayout();
             var pos=TranslatePoint(new Point(),board);
@@ -211,7 +211,7 @@ partial class GroupView {
             timer.Stop();previewQueued=false;
             if(!IsLoaded||!IsVisible||SharedLane()||!Folded||!Hover||expanded||InTransition||HandingOff||IsMouseOver||
                 board.Handle==IntPtr.Zero||board.CompositionFailed||board.Moving||blocked||
-                board.Covered(b)||drawn==0||!board.Compositor.CanPrepare||Program.SoftwareOnly||
+                board.Covered(b)||drawn==0||!board.Compositor.CanPrepare||board.UsingSoftware||
                 System.Diagnostics.Stopwatch.GetTimestamp()-board.LastRoll<System.Diagnostics.Stopwatch.Frequency)return;
             double height=Height;
             var cache=CacheMode;
@@ -234,10 +234,10 @@ partial class GroupView {
         timer.Start();
     }
     void CacheTitle(){
-        if(Hover&&Folded&&!Program.SoftwareOnly&&Width*Height*Win.Scale*Win.Scale<=150000&&board.Layer.Children.Count<=12)CachePane();
+        if(Hover&&Folded&&!board.UsingSoftware&&Width*Height*Win.Scale*Win.Scale<=150000&&board.Layer.Children.Count<=12)CachePane();
     }
     void CachePane(){
-        if(!CacheFits(Width,Height)){ReleasePane();return;}
+        if(board.SoftwareSurface||!CacheFits(Width,Height)){ReleasePane();return;}
         if(CacheMode==null){
             Journal.Count("BitmapCache.Alloc");
             // Limit the animated surface to about 3 MiB even at high DPI.
@@ -263,6 +263,7 @@ partial class GroupView {
         lastHeld=0;EndComposition();CompositionTarget.Rendering-=OnRollFrame;
         revealClip=null;if(!preserveCache)ReleasePane();
         Clip=null;
+        InvalidateVisual();
     }
     Rect Slice(double height){
         return new Rect(0,opensAbove?Height-height:0,Width,height);

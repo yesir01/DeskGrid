@@ -14,6 +14,7 @@ sealed class SurfaceHistory {
     }
     readonly Point[] ring=new Point[24];
     int next,count;
+    internal void Clear(){next=0;count=0;}
     internal static bool Matches(long delta,long objects,int surface){
         return objects>=12&&delta>=384&&SurfaceRatio(delta,objects,surface);
     }

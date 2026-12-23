@@ -16,6 +16,10 @@ static partial class Frost {
     [DllImport("dwmapi.dll")]static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd,ref Margins margins);
     public static bool Acrylic(Window w){
         if(SystemParameters.HighContrast)return false;
+        // Mixing DWM Acrylic (DwmExtendFrameIntoClientArea(-1)) with a full-screen
+        // WS_EX_LAYERED WPF Board in the same MediaContext triggers continuous WM_PAINT
+        // storms and GDI DIBSection accumulation on Windows 11.
+        if(Application.Current!=null&&Application.Current.Windows.OfType<Board>().Any(b=>b.AllowsTransparency))return false;
         try{
             IntPtr hwnd=new WindowInteropHelper(w).Handle;
             var src=HwndSource.FromHwnd(hwnd);

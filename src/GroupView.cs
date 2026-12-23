@@ -165,8 +165,8 @@ partial class GroupView:Border {
         AddGrips(all);
         TitleLayout();CacheTitle();
         Loaded+=delegate{
-            if(Hover&&!Program.SoftwareOnly)QueuePreview();
-            if(!Hover&&!Folded&&!Program.SoftwareOnly&&CacheFits(Width,Height)&&CacheMode==null){
+            if(Hover&&!board.UsingSoftware)QueuePreview();
+            if(!Hover&&!Folded&&!board.UsingSoftware&&CacheFits(Width,Height)&&CacheMode==null){
                 double pixels=Width*Height*Win.Scale*Win.Scale;
                 foreach(var child in board.Layer.Children){
                     var other=child as GroupView;
@@ -494,8 +494,10 @@ partial class GroupView:Border {
         board.Compositor.Forget(this);
         var previous=CacheMode as BitmapCache;
         CacheMode=null;
-        if(!Hover&&previous!=null)CacheMode=new BitmapCache(previous.RenderAtScale){SnapsToDevicePixels=true};
-        else CacheTitle();
+        if(!board.UsingSoftware){
+            if(!Hover&&previous!=null)CacheMode=new BitmapCache(previous.RenderAtScale){SnapsToDevicePixels=true};
+            else CacheTitle();
+        }
         InvalidateVisual();
     }
     void Filter(){

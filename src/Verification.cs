@@ -163,6 +163,7 @@ static partial class Verification {
         var center=new Center(h);h.Settings=center;HideTestWindow(center);Drain();
         MenuScopeChecks(h);
         UpdateChecks(center);
+        Check(!desk.AllowsTransparency||!center.AcrylicActive,"settings window skips DWM acrylic alongside layered board");
         report.Add("Windows DWM settings backdrop accepted = "+center.AcrylicActive);
         for(int i=0;i<6;i++){
             center.Go(i);Drain(60);

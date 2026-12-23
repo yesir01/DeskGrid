@@ -28,13 +28,24 @@ static partial class Verification {
                     long commit=550L+objects*d.SurfaceMiB;
                     bool rising=history.Record(d,commit,(uint)(80+objects));
                     if(!rising)throw new Exception("missing growth signature");
+                    history.Clear();
+                    if(history.Record(d,commit,(uint)(80+objects)))throw new Exception("history not cleared");
                     history.Report(d.SurfaceMiB);SurfaceHistory.Describe(d.SurfaceMiB);
                     guard.Observe(commit,(uint)(80+objects),rising);Drain(400);
                     var target=System.Windows.Interop.HwndSource.FromHwnd(d.Handle).CompositionTarget;
-                    if(target.RenderMode!=System.Windows.Interop.RenderMode.SoftwareOnly||Program.SoftwareOnly||!h.Running)throw new Exception("fallback failed");
+                    if(target.RenderMode!=System.Windows.Interop.RenderMode.SoftwareOnly||!d.SoftwareSurface||Program.SoftwareOnly||!h.Running)throw new Exception("fallback failed");
+                    if(d.Layer.Children.OfType<GroupView>().Any(v=>v.CacheMode!=null))throw new Exception("bitmap cache retained in software surface mode");
+                    if(Frost.Acrylic(new System.Windows.Window()))throw new Exception("acrylic enabled alongside layered board");
+                    var pane=d.Layer.Children.OfType<GroupView>().First();
+                    pane.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});
+                    Drain(480);
+                    if(!pane.HoverOpen||pane.InTransition||pane.Height<=Box.HeaderHeight||pane.Clip!=null||pane.CacheMode!=null)throw new Exception("hover expand failed in software surface mode");
+                    pane.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
+                    Drain(1100);
+                    if(pane.HoverOpen||pane.InTransition||pane.Height!=Box.HeaderHeight)throw new Exception("hover close failed in software surface mode");
                     for(int i=0;i<20;i++)guard.Observe(548,79);
                     Drain(400);
-                    if(target.RenderMode!=System.Windows.Interop.RenderMode.Default)throw new Exception("acceleration did not recover");
+                    if(target.RenderMode!=System.Windows.Interop.RenderMode.Default||d.SoftwareSurface)throw new Exception("acceleration did not recover");
                 }
                 using(var monitor=new RenderGuard(h)){
                     Drain(500);

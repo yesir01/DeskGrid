@@ -34,6 +34,8 @@ static partial class Verification {
         Check(!RenderGuard.Excess(789,91)&&!RenderGuard.Excess(1257,186)&&
             RenderGuard.Excess(1600,160)&&RenderGuard.Excess(14315,807)&&RenderGuard.Excess(4096,0),
             "render guard detects excessive private commit with or without GDI metrics");
+        Check(!RenderGuard.Settling(0,1000,100)&&RenderGuard.Settling(1000,1199,100)&&
+            !RenderGuard.Settling(1000,1200,100),"render guard settles for two seconds after restoring default mode");
         string checks=Path.Combine(Path.GetDirectoryName(Win.Exe),"checks");
         Check(Program.Test&&Path.GetDirectoryName(Root)==checks&&Path.GetFileName(Root).StartsWith("run-")&&
             Journal.Running&&Journal.Folder==Path.Combine(Root,"Logs"),"journal runs in the private verification profile");
