@@ -22,19 +22,21 @@ partial class GroupView {
             Roll(true);
         }
     }
-    internal void RecoverHover(){
+    internal void RecoverHover(bool? hit=null){
         FinishStalledRoll(RollSeconds);
         if(!Hover||head==null||blocked||board.Moving||IsMouseCaptureWithin)return;
-        if(IsMouseOver&&!expanded)RequestHover();
-        else if(!IsMouseOver&&expanded&&(leave==null||!leave.IsEnabled))ScheduleHoverClose();
+        bool over=hit??IsMouseOver;
+        if(!over)manualClose=false;
+        if(over){if(!expanded||deferredClose||(leave!=null&&leave.IsEnabled))RequestHover();}
+        else if(expanded&&(leave==null||!leave.IsEnabled))ScheduleHoverClose(hit==false);
     }
     int CloseMs{get{return b.HoverCloseMs??app.S.HoverCloseMs;}}
     void CancelHoverClose(){
         deferredClose=false;
         if(leave!=null)leave.Stop();
     }
-    bool ReadyToClose(){
-        if(!Hover||!expanded||blocked||IsMouseOver||!IsLoaded)return false;
+    bool ReadyToClose(bool outside=false){
+        if(!Hover||!expanded||blocked||(!outside&&IsMouseOver)||!IsLoaded)return false;
         deferredClose=board.Moving||IsMouseCaptureWithin;
         return !deferredClose;
     }
@@ -43,16 +45,16 @@ partial class GroupView {
         if(IsKeyboardFocusWithin)board.Focus();
         Roll(false);
     }
-    void ScheduleHoverClose(){
+    void ScheduleHoverClose(bool outside=false){
         CancelHoverClose();
-        if(!ReadyToClose())return;
+        if(!ReadyToClose(outside))return;
         // Zero must fold in the leave event itself, without queuing a dispatcher tick.
         if(CloseMs==0){CloseHover();return;}
         if(leave==null){
             leave=new DispatcherTimer(DispatcherPriority.Input);
             leave.Tick+=delegate{
                 leave.Stop();
-                if(ReadyToClose())CloseHover();
+                if(IsLoaded&&board.CurrentHoverTarget()!=this&&ReadyToClose(true))CloseHover();
             };
         }
         leave.Interval=TimeSpan.FromMilliseconds(CloseMs);

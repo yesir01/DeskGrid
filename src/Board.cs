@@ -274,6 +274,30 @@ partial class Board:Window {
         return (IsMouseCaptureWithin||Moving||down.HasValue)&&Mouse.LeftButton==MouseButtonState.Released&&
             Mouse.RightButton==MouseButtonState.Released&&Mouse.MiddleButton==MouseButtonState.Released;
     }
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+    internal GroupView HoverTarget(Point local){
+        var hit=Layer.InputHitTest(local) as Visual;
+        while(hit!=null&&hit!=Layer){
+            var pane=hit as GroupView;
+            if(pane!=null)return pane;
+            hit=VisualTreeHelper.GetParent(hit) as Visual;
+        }
+        return null;
+    }
+    internal GroupView CurrentHoverTarget(){
+        var cursor=System.Windows.Forms.Cursor.Position;
+        return WindowFromPoint(cursor)==Handle?
+            HoverTarget(Layer.PointFromScreen(new Point(cursor.X,cursor.Y))):null;
+    }
+    void ReconcileHover(){
+        // A layered surface reset can lose mouse enter/leave. Check the actual
+        // receiving HWND before hit testing, so covered groups stay closed.
+        if(!IsVisible||Hidden||Drawing||Mouse.Captured!=null||
+           System.Windows.Forms.Control.MouseButtons!=System.Windows.Forms.MouseButtons.None)return;
+        var target=CurrentHoverTarget();
+        foreach(var pane in Layer.Children.OfType<GroupView>().ToList())
+            pane.RecoverHover(pane==target);
+    }
     public void Maintain(){
         if(Handle==IntPtr.Zero)return;
         // A normal-priority maintenance tick can precede a queued mouse-up.
@@ -281,7 +305,7 @@ partial class Board:Window {
         if(PointerStale())UI.Later(delegate{if(PointerStale())CancelPointer();});
         MaintainResidency();
         if(Moving)return;
-        foreach(var view in Layer.Children.OfType<GroupView>())view.RecoverHover();
+        ReconcileHover();
         if(DateTime.UtcNow>=nextCheck){
             nextCheck=DateTime.UtcNow.AddSeconds(2);
             if(!IsFullscreenAppActive()){

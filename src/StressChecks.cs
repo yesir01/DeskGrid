@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
@@ -16,7 +16,8 @@ static partial class Verification {
                     if(proc.PrivateMemorySize64>1200L*1048576||GetGuiResources(proc.Handle,0)>600)Environment.Exit(90);
             },null,0,40)){
                 var h=new Hub{S=State.Initial(Win.Work),Roots=new string[0]};
-                foreach(var g in h.S.Groups){g.Hover=true;g.X=35;}
+                int top=35;
+                foreach(var g in h.S.Groups){g.Hover=true;g.X=35;g.Y=top;top+=44;}
                 h.Bind();h.Desk=new Board(h);h.Running=true;
                 var d=h.Desk;d.Render();d.Show();d.Lower();Drain(400);
                 using(var guard=new RenderGuard(h,false)){
@@ -43,9 +44,19 @@ static partial class Verification {
                     pane.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseLeaveEvent});
                     Drain(1100);
                     if(pane.HoverOpen||pane.InTransition||pane.Height!=Box.HeaderHeight)throw new Exception("hover close failed in software surface mode");
+                    var hit=d.HoverTarget(pane.TranslatePoint(new System.Windows.Point(22,20),d.Layer));
+                    if(hit!=pane)throw new Exception("header hit test failed");
+                    pane.RecoverHover(true);Drain(550);
+                    if(!pane.HoverOpen||pane.Height<=Box.HeaderHeight)throw new Exception("lost enter recovery failed");
+                    pane.RecoverHover(false);Drain(1200);
+                    if(pane.HoverOpen)throw new Exception("lost leave recovery failed");
                     for(int i=0;i<20;i++)guard.Observe(548,79);
                     Drain(400);
                     if(target.RenderMode!=System.Windows.Interop.RenderMode.Default||d.SoftwareSurface)throw new Exception("acceleration did not recover");
+                    guard.Observe(1050,99,true);Drain(400);
+                    for(int i=0;i<1300;i++)guard.Observe(548,79);
+                    Drain(400);
+                    if(!d.SoftwareSurface)throw new Exception("repeated acceleration retry");
                 }
                 using(var monitor=new RenderGuard(h)){
                     Drain(500);

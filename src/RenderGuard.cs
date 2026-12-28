@@ -30,7 +30,7 @@ sealed class RenderGuard : IDisposable {
         Interlocked.Exchange(ref exceptionPending,1);
         Journal.Error("Incident",id+" 渲染异常 "+ex.GetType().Name+" HRESULT=0x"+ex.HResult.ToString("X8")+"，详见同时间异常栈");
     }
-    volatile bool stopped,temporary;
+    volatile bool stopped,temporary,keepSoftware;
     int stable,high,cooldown=20,resetHistory;
     long restoredAt;
     internal const long SettleSeconds=2;
@@ -101,7 +101,7 @@ sealed class RenderGuard : IDisposable {
         if(!restore)stable=0;
         if(!Excess(mb,gdi))high=0;
         if(restore){
-            if(++stable<cooldown)return;
+            if(keepSoftware||++stable<cooldown)return;
             stable=0;
         }else{
             if(!Excess(mb,gdi)&&(!rising||temporary))return;
@@ -144,14 +144,14 @@ sealed class RenderGuard : IDisposable {
         // Reset the layered surface without changing process-wide rendering,
         // the group cache policy, animation clock or DirectComposition settings.
         long restored=Volatile.Read(ref restoredAt);
-        cooldown=restored!=0&&Stopwatch.GetTimestamp()-restored<Stopwatch.Frequency*60L?
-            Math.Min(1200,cooldown*6):20;
+        keepSoftware=restored!=0&&Stopwatch.GetTimestamp()-restored<Stopwatch.Frequency*60L;
         temporary=true;
         hub.Desk.SoftwareSurface=true;
         Interlocked.Exchange(ref resetHistory,1);
         source.CompositionTarget.RenderMode=RenderMode.SoftwareOnly;
         hub.Desk.RecoverSurface();
-        Journal.Warn("RenderGuard",IncidentId+" 暂时切换桌面窗口渲染，等待稳定至少 "+cooldown/4+" 秒");
+        if(keepSoftware)Journal.Warn("RenderGuard",IncidentId+" 恢复加速后再次触发保护，本次运行保持软件渲染");
+        else Journal.Warn("RenderGuard",IncidentId+" 暂时切换桌面窗口渲染，等待稳定至少 "+cooldown/4+" 秒");
         return true;
     }
     public void Dispose(){stopped=true;timer.Dispose();}
