@@ -181,6 +181,9 @@ partial class GroupView {
             largestGap=Math.Max(largestGap,gap);
             elapsedMs+=SharedLane()?Math.Max(0,Math.Min(gap,45)):StepMs(gap);
         }else elapsedMs=SharedLane()?Math.Min(45,Math.Max(16,RollSeconds*1000)):StepMs(RollSeconds*1000);
+        // The capped visual clock must not turn one late frame into a long
+        // backlog on a CPU-rendered layered window.
+        if(board.SoftwareSurface)elapsedMs=Math.Max(elapsedMs,RollSeconds*1000);
         lastFrame=now;frameCount++;
         if(elapsedMs<durationMs){
             revealClip.Rect=Slice(rollFrom+(rollTo-rollFrom)*Progress(elapsedMs/durationMs));
@@ -278,6 +281,15 @@ partial class GroupView {
         // A new roll can interrupt the very first live frame. Remove the
         // previous visual in the replacement commit, never ahead of it.
         ReleaseHandoff(true);
+        if(board.SoftwareSurface&&open){
+            // Only finish peers already closing. Preserve open panes, user
+            // close delays and the current pane's continuous reversal.
+            foreach(var child in board.Layer.Children){
+                var peer=child as GroupView;
+                if(peer!=null&&peer!=this&&peer.InTransition&&!peer.expanded)
+                    peer.Expand(false);
+            }
+        }
         bool reverse=InTransition;
         bool nativeReverse=NativeRunning;
         double start=VisiblePaneHeight;
@@ -295,6 +307,7 @@ partial class GroupView {
         Journal.Count(open?"Roll.Open":"Roll.Close");
         if(travel<.1){ReleasePane();if(!open)Expand(false);else if(refitPending)RefreshFit();return;}
         double ms=reverse?RollDuration(travel,Height-Box.HeaderHeight):RollMs;
+        if(board.SoftwareSurface)ms=Math.Min(ms,open?240:180);
         rollFrom=start;rollTo=end;durationMs=ms;
         bool native=(open||!BehindOpenPane())&&Compose(start,end,ms,!nativeReverse);
         if(!native){
@@ -302,7 +315,7 @@ partial class GroupView {
             // Start a fresh reveal one frame in, keeping reversals continuous.
             if(open&&!reverse&&SharedLane())start+=(end-start)*Progress(16/ms);
         }
-        revealClip=new RectangleGeometry(Slice(native?Height:start),RollRadius,RollRadius);Clip=revealClip;
+        revealClip=new RectangleGeometry(Slice(native?Height:start),board.SoftwareSurface?0:RollRadius,board.SoftwareSurface?0:RollRadius);Clip=revealClip;
         Journal.Rate("roll."+b.Id,500,"Roll",LogName+(open?" 展开":" 收起")+(reverse?"（中途反转）":"")+" 高度 "+
             start.ToString("0")+"→"+end.ToString("0")+" 宽 "+Width.ToString("0")+(opensAbove?" 向上":"")+" "+ms.ToString("0")+"ms DComp="+native+" 位图缓存="+(CacheMode!=null));
         if(native)return;

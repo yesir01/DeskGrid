@@ -22,9 +22,31 @@ partial class GroupView:Border {
     }
     public void ResumeHover(){if(Hover&&!board.Covered(b))Expand(IsMouseOver);}
     readonly Frost.LivePane pane=new Frost.LivePane();
+    // Flatten just the low-frequency glass, never text, icons or the desktop.
+    // The CPU renderer otherwise blends every gradient and noise tile per frame.
+    readonly object[] glassKeys=new object[2];
+    readonly Brush[] glassFrames=new Brush[2];
+    Brush SoftwareGlass(Brush source,double width,double height){
+        int w=(int)Math.Ceiling(width/4),h=(int)Math.Ceiling(height/4);
+        if(w<1||h<1||w>512||h>512)return source;
+        int slot=height==Box.HeaderHeight?0:1;
+        var key=new {width,height,b.X,b.Y,b.H,ScreenTop,b.Color,b.Light,b.Blur,b.Opacity,Frost.Revision};
+        if(key.Equals(glassKeys[slot]))return glassFrames[slot];
+        var visual=new DrawingVisual();
+        using(var dc=visual.RenderOpen())dc.DrawRectangle(source,null,new Rect(0,0,w,h));
+        var image=new System.Windows.Media.Imaging.RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
+        image.Render(visual);image.Freeze();
+        var result=new ImageBrush(image){Stretch=Stretch.Fill};
+        result.Freeze();
+        glassKeys[slot]=key;
+        return glassFrames[slot]=result;
+    }
     public void UpdateMaterial(){
         if(Background!=null&&!b.Glass&&!b.Wallpaper)return;
         var brush=Material.Background(b,Height,ScreenTop,pane);
+        if(board.SoftwareSurface&&b.Glass&&brush is DrawingBrush&&!board.Moving&&board.Sizing==null)
+            try{brush=SoftwareGlass(brush,Width,Height);}
+            catch(Exception ex){Journal.RateWarn("glass.software",30000,"Glass",ex.Message);}
         if(Background!=brush)Background=brush;
     }
     bool? marked;
@@ -492,6 +514,8 @@ partial class GroupView:Border {
         ReleaseHandoff();
         if(InTransition||Composing)Expand(expanded);
         board.Compositor.Forget(this);
+        if(!board.SoftwareSurface){Array.Clear(glassKeys,0,2);Array.Clear(glassFrames,0,2);}
+        UpdateMaterial();
         var previous=CacheMode as BitmapCache;
         CacheMode=null;
         if(!board.UsingSoftware){

@@ -31,7 +31,7 @@ sealed class RenderGuard : IDisposable {
         Journal.Error("Incident",id+" 渲染异常 "+ex.GetType().Name+" HRESULT=0x"+ex.HResult.ToString("X8")+"，详见同时间异常栈");
     }
     volatile bool stopped,temporary,keepSoftware;
-    int stable,high,cooldown=20,resetHistory;
+    int stable,high,cooldown=20,resetHistory,rebounds;
     long restoredAt;
     internal const long SettleSeconds=2;
     internal static bool Settling(long restoredAt,long now,long frequency){
@@ -116,7 +116,12 @@ sealed class RenderGuard : IDisposable {
             try{
                 if(stopped||hub.Closing||hub.Desk==null)return;
                 if(restore){
-                    if(!temporary||Stopwatch.GetTimestamp()-hub.Desk.LastRoll<Stopwatch.Frequency)return;
+                    if(!temporary||hub.Desk.Moving||System.Windows.Input.Mouse.Captured!=null||
+                       Stopwatch.GetTimestamp()-hub.Desk.LastRoll<Stopwatch.Frequency)return;
+                    // Do not recreate the layered GPU surface while another
+                    // DeskGrid window is still causing desktop invalidations.
+                    foreach(System.Windows.Window window in System.Windows.Application.Current.Windows)
+                        if(window!=hub.Desk&&window.IsVisible)return;
                     var source=HwndSource.FromHwnd(hub.Desk.Handle);
                     if(source==null||source.CompositionTarget==null)return;
                     hub.Desk.SoftwareSurface=false;
@@ -142,9 +147,13 @@ sealed class RenderGuard : IDisposable {
         var source=HwndSource.FromHwnd(hub.Desk.Handle);
         if(source==null||source.CompositionTarget==null)return false;
         // Reset the layered surface without changing process-wide rendering,
-        // the group cache policy, animation clock or DirectComposition settings.
+        // the user-selected preferences or DirectComposition settings.
         long restored=Volatile.Read(ref restoredAt);
-        keepSoftware=restored!=0&&Stopwatch.GetTimestamp()-restored<Stopwatch.Frequency*60L;
+        bool rebound=restored!=0&&Stopwatch.GetTimestamp()-restored<Stopwatch.Frequency*60L;
+        rebounds=rebound?rebounds+1:0;
+        // Allow one quiet retry after a transient spike, never an endless loop.
+        cooldown=rebound?120:20;
+        keepSoftware=rebounds>=2;
         temporary=true;
         hub.Desk.SoftwareSurface=true;
         Interlocked.Exchange(ref resetHistory,1);

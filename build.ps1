@@ -22,5 +22,10 @@ if($Verify){
     if($process.ExitCode){throw "Verification failed $($process.ExitCode). See checks\verify\checks."}
     $report=Get-ChildItem -Directory (Join-Path $target.FullName 'checks') -Filter 'run-*'|Sort-Object Name -Descending|Select-Object -First 1
     $report.FullName
-    Get-Content (Join-Path $report.FullName 'checks.txt') -Tail 1
+    if($env:DESKGRID_FRAMES -eq '1'){
+        if($env:DESKGRID_SW_FRAMES -eq '1'){Get-Content (Join-Path $report.FullName 'sweep.txt')}
+        Get-Content (Join-Path $report.FullName 'frames.txt') -Tail 2
+    }elseif($env:DESKGRID_STRESS -eq '1'){
+        Get-Content (Join-Path $report.FullName 'stress.txt') -Tail 2
+    }else{Get-Content (Join-Path $report.FullName 'checks.txt') -Tail 1}
 }
