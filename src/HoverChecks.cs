@@ -74,7 +74,7 @@ static partial class Verification {
         Drain(420);
         Check(!v.InTransition&&v.Height==Box.HeaderHeight,"closing completes on the original title bar");
         Check(v.Clip==null&&v.Height==Box.HeaderHeight,"completed animation leaves no clip or hidden hit area");
-        Check(v.CacheMode==null||v.Height==Box.HeaderHeight&&!v.InTransition,"completed close retains at most the title bitmap");
+        Check(v.CacheMode==null&&v.Height==Box.HeaderHeight&&!v.InTransition,"completed close releases the animated bitmap cache");
         enter();
         Check(!v.FinishStalledRoll(1)&&v.FinishStalledRoll(3)&&v.HoverOpen&&v.Clip==null&&v.CacheMode==null,"stalled opening settles without clipping");
         exit();

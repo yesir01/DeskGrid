@@ -65,7 +65,17 @@ static partial class Frost {
         }
         var result=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
         Journal.Count("Frost.Surface");
-        result.Render(v);result.Freeze();return result;
+        result.Render(v);return FreezeCompact(result);
+    }
+    // Keep only the pixels in long-lived caches, not the render target or source chain.
+    internal static BitmapSource FreezeCompact(BitmapSource source){
+        if(source==null)return null;
+        if(source.Format!=PixelFormats.Pbgra32)source=new FormatConvertedBitmap(source,PixelFormats.Pbgra32,null,0);
+        int w=source.PixelWidth,h=source.PixelHeight,stride=checked(w*4);
+        var pixels=new byte[checked(stride*h)];
+        source.CopyPixels(pixels,stride,0);
+        var result=BitmapSource.Create(w,h,96,96,PixelFormats.Pbgra32,null,pixels,stride);
+        result.Freeze();return result;
     }
     // Three horizontal/vertical box passes approximate a Gaussian. Sliding
     // sums and clamped edges keep cost independent of the chosen blur radius.
@@ -85,6 +95,7 @@ static partial class Frost {
     }
     [ThreadStatic] static byte[] scratchA,scratchB;
     const int MaxScratch=2*1024*1024;
+    internal static void ReleaseScratch(){scratchA=scratchB=null;}
     internal static BitmapSource Blur(BitmapSource input,int radius){
         int w=input.PixelWidth,h=input.PixelHeight,stride=w*4,len=h*stride;
         byte[] a,b;

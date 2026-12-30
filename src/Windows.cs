@@ -17,6 +17,51 @@ using Forms=System.Windows.Forms;
 namespace DeskGrid {
 static partial class Win {
     public static string Exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+    [DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr process,ref ProcessMemoryCountersEx counters,uint size);
+    [DllImport("user32.dll")] internal static extern uint GetGuiResources(IntPtr process,uint flags);
+    // GetCurrentProcess returns a pseudo-handle. It never needs to be closed.
+    internal static readonly IntPtr CurrentProcessHandle=GetCurrentProcess();
+    internal static readonly uint CurrentProcessId=GetCurrentProcessId();
+    [StructLayout(LayoutKind.Sequential)] struct ProcessMemoryCountersEx {
+        public uint Size,PageFaultCount;
+        public UIntPtr PeakWorkingSetSize,WorkingSetSize,QuotaPeakPagedPoolUsage,QuotaPagedPoolUsage,
+            QuotaPeakNonPagedPoolUsage,QuotaNonPagedPoolUsage,PagefileUsage,PeakPagefileUsage,PrivateUsage;
+    }
+    static readonly uint counterSize=(uint)Marshal.SizeOf(typeof(ProcessMemoryCountersEx));
+    internal static bool TryReadProcessMemory(out long privateBytes,out long workingSetBytes){
+        var counters=new ProcessMemoryCountersEx{Size=counterSize};
+        try{
+            if(K32GetProcessMemoryInfo(CurrentProcessHandle,ref counters,counterSize)){
+                privateBytes=(long)counters.PrivateUsage.ToUInt64();
+                workingSetBytes=(long)counters.WorkingSetSize.ToUInt64();
+                return true;
+            }
+        }catch(EntryPointNotFoundException){}
+        try{
+            using(var process=Process.GetCurrentProcess()){
+                privateBytes=process.PrivateMemorySize64;
+                workingSetBytes=process.WorkingSet64;
+                return true;
+            }
+        }catch{privateBytes=workingSetBytes=0;return false;}
+    }
+    [DllImport("user32.dll",SetLastError=true)] internal static extern IntPtr RegisterPowerSettingNotification(IntPtr recipient,ref Guid setting,uint flags);
+    [DllImport("user32.dll",SetLastError=true)] internal static extern bool UnregisterPowerSettingNotification(IntPtr handle);
+    [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern bool GetUserObjectInformationW(IntPtr obj,int index,StringBuilder buffer,uint size,out uint needed);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    internal static bool IsInteractiveDesktopActive(){
+        var desk=OpenInputDesktop(0,false,0x0001); // DESKTOP_READOBJECTS only
+        if(desk==IntPtr.Zero)return false;
+        try{
+            var name=new StringBuilder(32);
+            uint needed;
+            return GetUserObjectInformationW(desk,2,name,(uint)name.Capacity*2,out needed)&&
+                string.Equals(name.ToString(),"Default",StringComparison.OrdinalIgnoreCase);
+        }finally{CloseDesktop(desk);}
+    }
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr z,int x,int y,int w,int height,int flags);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int show);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -226,18 +271,25 @@ sealed partial class IconBank {
     }
     internal void Stop(){jobs.CompleteAdding();wait.Clear();ClearCache();}
     internal void ClearCache(){cache.Clear();recency.Clear();}
+    internal void TrimExpired(){
+        var now=DateTime.UtcNow;
+        var node=recency.First;
+        while(node!=null){
+            var next=node.Next;
+            if(node.Value.Icon==null&&node.Value.Expires<=now){
+                cache.Remove(node.Value.Key);
+                recency.Remove(node);
+            }
+            node=next;
+        }
+    }
     // Copy the scaled pixels so a cached icon cannot retain its 256px shell bitmap.
     internal static BitmapSource CompactIcon(BitmapSource icon){
         if(icon==null||icon.PixelWidth<=128)return icon;
         try{
             double scale=128.0/icon.PixelWidth;
             var small=new TransformedBitmap(icon,new ScaleTransform(scale,scale));
-            var pixels=new FormatConvertedBitmap(small,PixelFormats.Pbgra32,null,0);
-            int stride=pixels.PixelWidth*4;
-            var data=new byte[stride*pixels.PixelHeight];
-            pixels.CopyPixels(data,stride,0);
-            var result=BitmapSource.Create(pixels.PixelWidth,pixels.PixelHeight,96,96,PixelFormats.Pbgra32,null,data,stride);
-            result.Freeze();return result;
+            return Frost.FreezeCompact(small);
         }catch(Exception){return icon;}
     }
     void Loop(){

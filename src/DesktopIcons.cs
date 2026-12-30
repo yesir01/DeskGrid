@@ -92,7 +92,7 @@ static partial class Win {
     internal static bool ManagingIcons{get{return hidden!=IntPtr.Zero;}}
     internal static bool Persisting{get{return File.Exists(Receipt);}}
     static string Marker(int id){return Path.Combine(Store.Home,"icons-"+id+".txt");}
-    static int CurrentPid{get{using(var p=Process.GetCurrentProcess())return p.Id;}}
+    static int CurrentPid{get{return (int)CurrentProcessId;}}
     static void Arm(IntPtr list){
         int id=CurrentPid;
         if(guard==null||guard.HasExited){

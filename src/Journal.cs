@@ -38,6 +38,7 @@ static class Journal {
     static volatile Dispatcher ui;
     // Dispatcher-side description of the board, groups and caches.
     internal static volatile Func<string> Snapshot;
+    internal static volatile Func<bool> IsSessionQuiet;
     internal static volatile bool Verbose=true;
     static volatile string folder,currentFile;
     internal static string Folder{get{return folder??Path.Combine(Store.Home,"Logs");}}
@@ -62,7 +63,8 @@ static class Journal {
                 if(heartbeat){
                     lastPing=lastPong=Stopwatch.GetTimestamp();
                     ticks=0;alarm=false;loggedPrivate=peakPrivate=0;
-                    try{using(var p=Process.GetCurrentProcess())loggedPrivate=peakPrivate=p.PrivateMemorySize64;}catch{}
+                    long priv,working;
+                    if(Win.TryReadProcessMemory(out priv,out working))loggedPrivate=peakPrivate=priv;
                     beat=new Timer(delegate{Beat(q);},null,TickMs,TickMs);
                 }
             }
@@ -77,7 +79,7 @@ static class Journal {
                 running=false;worker=writer;
                 queue.CompleteAdding();
                 if(beat!=null){beat.Dispose();beat=null;}
-                Snapshot=null;ui=null;
+                Snapshot=null;IsSessionQuiet=null;ui=null;
             }
             // Only the writer closes its stream, even if shutdown times out.
             if(worker!=Thread.CurrentThread)worker.Join(1500);
@@ -118,7 +120,7 @@ static class Journal {
     // Event counters appear as per-interval deltas in the heartbeat, revealing loops.
     internal static int Total(string key){int n;return counters.TryGetValue(key,out n)?n:0;}
     internal static long AvailableCommit(){
-        var m=new MemoryStatus{Length=(uint)Marshal.SizeOf(typeof(MemoryStatus))};
+        var m=new MemoryStatus{Length=statusSize};
         return GlobalMemoryStatusEx(ref m)?(long)(m.AvailPage>>20):-1;
     }
     public static void Count(string key){
@@ -226,7 +228,7 @@ static class Journal {
         public ulong TotalPhys,AvailPhys,TotalPage,AvailPage,TotalVirtual,AvailVirtual,AvailExtended;
     }
     [DllImport("kernel32.dll")]static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
-    [DllImport("user32.dll")]static extern uint GetGuiResources(IntPtr process,uint flags);
+    static readonly uint statusSize=(uint)Marshal.SizeOf(typeof(MemoryStatus));
     static long lastPing,lastPong;
     static int ticks,beating;
     static long loggedPrivate,peakPrivate;
@@ -247,8 +249,8 @@ static class Journal {
                 Interlocked.Exchange(ref lastPing,now);
                 d.BeginInvoke(DispatcherPriority.Normal,new Action(delegate{Interlocked.Exchange(ref lastPong,Stopwatch.GetTimestamp());}));
             }
-            long priv;
-            using(var p=Process.GetCurrentProcess())priv=p.PrivateMemorySize64;
+            long priv,working;
+            if(!Win.TryReadProcessMemory(out priv,out working))return;
             if(loggedPrivate==0)loggedPrivate=priv;
             if(priv>peakPrivate)peakPrivate=priv;
             ticks++;
@@ -257,27 +259,28 @@ static class Journal {
             if(rising||(high&&(!alarm||loggedPrivate<1024L*1048576))){
                 alarm=true;
                 Warn("Memory","进程私有内存 "+MB(priv)+"（上次记录 "+MB(loggedPrivate)+"），立即记录详细状态");
-                Report(true,lag);
+                Report(true,lag,priv,working);
             }else if(ticks==1||ticks%(alarm?2:FullBeatTicks)==0){
                 if(!high)alarm=false;
-                Report(alarm,lag);
+                Report(alarm,lag,priv,working);
             }
         }catch(Exception ex){
             try{RateWarn("journal.beat",60000,"Journal","心跳失败："+ex.Message);}catch{}
         }finally{Interlocked.Exchange(ref beating,0);}
     }
-    static void Report(bool detailed,double lag){
+    static void Report(bool detailed,double lag,long priv,long working){
         var sb=new StringBuilder();
         using(var p=Process.GetCurrentProcess()){
-            loggedPrivate=p.PrivateMemorySize64;
-            sb.Append("私有 ").Append(MB(p.PrivateMemorySize64)).Append(" 峰值 ").Append(MB(peakPrivate))
-              .Append(" 工作集 ").Append(MB(p.WorkingSet64)).Append(" 托管堆 ").Append(MB(GC.GetTotalMemory(false)))
+            loggedPrivate=priv;
+            sb.Append("私有 ").Append(MB(priv)).Append(" 峰值 ").Append(MB(peakPrivate))
+              .Append(" 工作集 ").Append(MB(working)).Append(" 托管堆 ").Append(MB(GC.GetTotalMemory(false)))
               .Append(" GC=").Append(GC.CollectionCount(0)).Append('/').Append(GC.CollectionCount(1)).Append('/').Append(GC.CollectionCount(2))
               .Append(" 句柄 ").Append(p.HandleCount).Append(" 线程 ").Append(p.Threads.Count);
-            try{sb.Append(" GDI ").Append(GetGuiResources(p.Handle,0)).Append(" USER ").Append(GetGuiResources(p.Handle,1));}catch{}
+            try{sb.Append(" GDI ").Append(Win.GetGuiResources(Win.CurrentProcessHandle,0))
+                  .Append(" USER ").Append(Win.GetGuiResources(Win.CurrentProcessHandle,1));}catch{}
         }
         if(detailed||File.Exists(Path.Combine(Folder,"gpu.txt")))sb.Append(Gpu.Describe());
-        var m=new MemoryStatus{Length=(uint)Marshal.SizeOf(typeof(MemoryStatus))};
+        var m=new MemoryStatus{Length=statusSize};
         if(GlobalMemoryStatusEx(ref m))
             sb.Append(" | 系统内存占用 ").Append(m.Load).Append("% 可用 ").Append(MB((long)m.AvailPhys)).Append('/').Append(MB((long)m.TotalPhys))
               .Append(" 提交可用 ").Append(MB((long)m.AvailPage));
@@ -285,6 +288,8 @@ static class Journal {
         Info("Heartbeat",sb.ToString());
         string delta=CounterDelta();
         if(delta!="")Info("Counters",delta);
+        var quiet=IsSessionQuiet;
+        if(!detailed&&quiet!=null&&quiet())return;
         if(detailed||Verbose)SnapshotFromUi();
     }
     internal static string CounterDelta(){
@@ -345,8 +350,7 @@ static class Journal {
             Close();
             shared=new List<PerformanceCounter>();dedicated=new List<PerformanceCounter>();
             if(!PerformanceCounterCategory.Exists("GPU Process Memory"))return;
-            int pid;using(var p=Process.GetCurrentProcess())pid=p.Id;
-            string prefix="pid_"+pid+"_";
+            string prefix="pid_"+Win.CurrentProcessId+"_";
             foreach(string name in new PerformanceCounterCategory("GPU Process Memory").GetInstanceNames()){
                 if(!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))continue;
                 shared.Add(new PerformanceCounter("GPU Process Memory","Shared Usage",name,true));

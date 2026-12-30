@@ -71,7 +71,10 @@ sealed class DesktopArea {
             if(GetMonitorInfo(h,ref data))parts.Add(Reserve(data.Screen.Rect,data.Work.Rect,bars));
             return true;
         },IntPtr.Zero);
-        if(parts.Count==0)parts.Add(System.Windows.Forms.Screen.PrimaryScreen.WorkingArea);
+        if(parts.Count==0){
+            var primary=System.Windows.Forms.Screen.PrimaryScreen;
+            if(primary!=null)parts.Add(primary.WorkingArea);
+        }
         return new DesktopArea(parts);
     }
     public static Rect Logical(PixelRect p){

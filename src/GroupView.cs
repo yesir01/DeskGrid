@@ -26,6 +26,11 @@ partial class GroupView:Border {
     // The CPU renderer otherwise blends every gradient and noise tile per frame.
     readonly object[] glassKeys=new object[2];
     readonly Brush[] glassFrames=new Brush[2];
+    // WPF takes the scaling hint from the visual that paints the glass.
+    void UpdateSurfaceScaling(){
+        RenderOptions.SetBitmapScalingMode(this,board.SoftwareSurface?BitmapScalingMode.LowQuality:BitmapScalingMode.Unspecified);
+        foreach(var icon in tileIcons)RenderOptions.SetBitmapScalingMode(icon,IconScaling);
+    }
     Brush SoftwareGlass(Brush source,double width,double height){
         int w=(int)Math.Ceiling(width/4),h=(int)Math.Ceiling(height/4);
         if(w<1||h<1||w>512||h>512)return source;
@@ -35,8 +40,8 @@ partial class GroupView:Border {
         var visual=new DrawingVisual();
         using(var dc=visual.RenderOpen())dc.DrawRectangle(source,null,new Rect(0,0,w,h));
         var image=new System.Windows.Media.Imaging.RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
-        image.Render(visual);image.Freeze();
-        var result=new ImageBrush(image){Stretch=Stretch.Fill};
+        image.Render(visual);
+        var result=new ImageBrush(Frost.FreezeCompact(image)){Stretch=Stretch.Fill};
         result.Freeze();
         glassKeys[slot]=key;
         return glassFrames[slot]=result;
@@ -149,6 +154,7 @@ partial class GroupView:Border {
         signature=Snapshot();displayedQuery=Query;
         headers=b.Tabs.Select(t=>Tuple.Create(t,t.Id,t.Name,t.Color)).ToArray();
         Width=b.W;Height=Folded?Box.HeaderHeight:b.H;
+        UpdateSurfaceScaling();
         CornerRadius=new CornerRadius(b.Radius);BorderThickness=new Thickness(1);
         BorderBrush=UI.Paint("#FFFFFF",.23);UpdateMaterial();
         ClipToBounds=true;Focusable=true;
@@ -185,18 +191,8 @@ partial class GroupView:Border {
         grip=new Thumb{Width=17,Height=17,Cursor=Cursors.SizeNWSE,Opacity=0,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom};
         dots=new System.Windows.Shapes.Path{Data=Geometry.Parse("M0,11 L11,0 M5,11 L11,5 M10,11 L11,10"),Stroke=UI.Paint(dim,.8),StrokeThickness=1.35,Width=13,Height=13,VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,IsHitTestVisible=false}.Margin(0,0,5,5);
         AddGrips(all);
-        TitleLayout();CacheTitle();
-        Loaded+=delegate{
-            if(Hover&&!board.UsingSoftware)QueuePreview();
-            if(!Hover&&!Folded&&!board.UsingSoftware&&CacheFits(Width,Height)&&CacheMode==null){
-                double pixels=Width*Height*Win.Scale*Win.Scale;
-                foreach(var child in board.Layer.Children){
-                    var other=child as GroupView;
-                    if(other!=null&&other.CacheMode!=null&&!other.Hover)pixels+=other.Width*other.Height*Win.Scale*Win.Scale;
-                }
-                if(pixels<=2000000)CacheMode=new BitmapCache(1){SnapsToDevicePixels=true};
-            }
-        };
+        TitleLayout();
+        Loaded+=delegate{if(Hover&&!board.UsingSoftware)QueuePreview();};
 
         MouseRightButtonUp+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){e.Handled=true;if(NativeClick)NativeMenu(null);else Menu();}};
         MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(!e.Handled){Focus();ClearSelection();e.Handled=true;}};
@@ -242,7 +238,7 @@ partial class GroupView:Border {
         opensAbove=false;
         if(on&&Hover)FitContents();
         TitleLayout();Canvas.SetTop(this,ScreenTop-board.Bounds.Y);UpdateMaterial();
-        if(on)RaisePane();else{Panel.SetZIndex(this,0);CacheTitle();}
+        if(on)RaisePane();else Panel.SetZIndex(this,0);
     }
     UIElement Header(){
         var header=new Border{Height=38,Background=UI.Paint(b.Light?"#FFFFFF":"#050D21",b.Glass?.115:.20),CornerRadius=new CornerRadius(b.Radius,b.Radius,0,0)};
@@ -512,16 +508,12 @@ partial class GroupView:Border {
     }
     internal void ResetSurface(){
         ReleaseHandoff();
+        UpdateSurfaceScaling();
         if(InTransition||Composing)Expand(expanded);
         board.Compositor.Forget(this);
         if(!board.SoftwareSurface){Array.Clear(glassKeys,0,2);Array.Clear(glassFrames,0,2);}
         UpdateMaterial();
-        var previous=CacheMode as BitmapCache;
-        CacheMode=null;
-        if(!board.UsingSoftware){
-            if(!Hover&&previous!=null)CacheMode=new BitmapCache(previous.RenderAtScale){SnapsToDevicePixels=true};
-            else CacheTitle();
-        }
+        ReleasePane();
         InvalidateVisual();
     }
     void Filter(){
@@ -530,15 +522,11 @@ partial class GroupView:Border {
         ReleaseHandoff();
         board.Compositor.Forget(this);
         if(Composing)Expand(expanded);
-        if(CacheMode is BitmapCache){
-            var scale=((BitmapCache)CacheMode).RenderAtScale;
-            CacheMode=new BitmapCache(scale){SnapsToDevicePixels=true};
-        }
         string q=Query.Trim();
         shown=State.Order(items.Where(e=>(string.IsNullOrWhiteSpace(tab.Filter)||Rule.MatchText(e.Name,tab.Filter))&&(q==""||Rule.MatchText(e.Name,q))),tab.Sort).ToList();
         rendered=true;renderedQuery=q;renderedError=error;reading=app.ReadingInitial;
         if(wrap.IsKeyboardFocusWithin)Focus();
-        EndBand(false);iconVersion++;ClearSelection();UpdateCount();wrap.Children.Clear();tiles.Clear();drawn=0;
+        EndBand(false);iconVersion++;ClearSelection();UpdateCount();wrap.Children.Clear();tiles.Clear();tileIcons.Clear();drawn=0;
         if(shown.Count==0){
             string empty=waitingForFolder?"正在读取目录…":!Portal&&app.ReadingInitial?"正在读取桌面…":error!=""?"无法读取目录  ·  "+error:q!=""||tab.Filter!=""?"没有匹配的项目":Portal?"此文件夹为空":"拖入文件或快捷方式";
             var t=UI.Text(empty,12,dim);t.Width=b.W-26;t.TextAlignment=TextAlignment.Center;t.ToolTip=empty;

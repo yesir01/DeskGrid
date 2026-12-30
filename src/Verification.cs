@@ -138,6 +138,7 @@ static partial class Verification {
         SendMessage(desk.Handle,0x112,new IntPtr(0xF020),IntPtr.Zero);Drain(100);
         Check(!Win.IsIconic(desk.Handle),"desktop rejects standard minimize command");
         VerifyInput(desk,points);
+        WakeAndMemoryChecks(h);
         PhaseTwoChecks(h,portal);
         PhaseThreeChecks();
         CheckInteractions(h);

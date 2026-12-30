@@ -187,17 +187,17 @@ partial class Board {
     }
 }
 partial class GroupView {
-    bool pressedShift;
+    bool pressedShift,nativeMenuOpen;
     bool NativeClick{get{return ShellMenu.Requested(pressedShift,ShellMenu.Shift);}}
     void NativeMenu(string[] paths,string primary=null){
         if(paths==null&&!Portal){board.NativeDesktop();return;}
         string folder=Portal?Folder:null;
-        HoverMenu(true);
+        nativeMenuOpen=true;HoverMenu(true);
         try{
             if(ShellMenu.Show(board.Handle,paths,folder,false,primary,board.Banner)>0)app.Scan();
         }catch(Exception ex){
             board.Banner("无法使用 Windows 菜单  ·  "+ex.Message);
-        }finally{HoverMenu(false);}
+        }finally{nativeMenuOpen=false;HoverMenu(MenuOpen);}
     }
 }
 }

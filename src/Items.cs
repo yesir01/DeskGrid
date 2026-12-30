@@ -66,13 +66,17 @@ partial class GroupView {
     static readonly Geometry folderOutline=Geometry.Parse("M1,4 L9,4 12,7 23,7 23,21 1,21 Z");
     static readonly Geometry fileOutline=Geometry.Parse("M4,1 L15,1 21,7 21,23 4,23 Z M15,1 L15,7 21,7");
     static readonly Brush captionShade=UI.Paint("#071124",.22);
+    readonly List<Image> tileIcons=new List<Image>();
+    BitmapScalingMode IconScaling{get{return board.SoftwareSurface?BitmapScalingMode.LowQuality:BitmapScalingMode.HighQuality;}}
     Border Tile(Entry entry){
         double size=b.List?Math.Min(b.Size,28):b.Size;
         var slot=new Grid{Width=size,Height=size,VerticalAlignment=VerticalAlignment.Center};
         var placeholder=new System.Windows.Shapes.Path{Data=entry.Dir?folderOutline:fileOutline,Stretch=Stretch.Uniform,
             Width=size*.76,Height=size*.76,Stroke=UI.Paint(dim),StrokeThickness=1.4};
         slot.Children.Add(placeholder);
-        var icon=new Image{Stretch=Stretch.Uniform};RenderOptions.SetBitmapScalingMode(icon,BitmapScalingMode.HighQuality);slot.Children.Add(icon);
+        var icon=new Image{Stretch=Stretch.Uniform};
+        RenderOptions.SetBitmapScalingMode(icon,IconScaling);
+        tileIcons.Add(icon);slot.Children.Add(icon);
         bool loaded=false;var cancel=IconCancellation();
         Action load=delegate{
             if(loaded||cancel())return;loaded=true;
@@ -240,8 +244,23 @@ partial class GroupView {
         app.S.DropItems(tab,source,paths,items,before);app.Changed();
         board.Banner(source==tab.Id?"已调整项目顺序":"已固定 "+paths.Length+" 个项目  ·  原文件位置不变");
     }
+    ContextMenu activeMenu;
+    void MenuClosed(ContextMenu m){
+        if(activeMenu!=m)return;
+        activeMenu=null;
+        if(!nativeMenuOpen)HoverMenu(false);
+    }
     void OpenMenu(ContextMenu m){
-        HoverMenu(true);m.Closed+=delegate{HoverMenu(false);};m.IsOpen=true;
+        var old=activeMenu;
+        activeMenu=m;HoverMenu(true);
+        m.Closed+=delegate{MenuClosed(m);};
+        m.Unloaded+=delegate{if(!m.IsOpen)MenuClosed(m);};
+        try{
+            if(old!=null&&old.IsOpen)old.IsOpen=false;
+            m.IsOpen=true;
+            if(m.IsOpen)return;
+        }catch(Exception ex){Journal.Error("Hover.Menu",ex);}
+        MenuClosed(m);
     }
     void ItemMenu(Entry entry){OpenMenu(BuildItemMenu(entry));}
     internal ContextMenu BuildItemMenu(Entry entry){

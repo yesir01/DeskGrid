@@ -22,8 +22,30 @@ partial class GroupView {
             Roll(true);
         }
     }
-    internal void RecoverHover(bool? hit=null){
+    // A native shell menu pumps dispatcher messages without a WPF ContextMenu.
+    internal bool MenuOpen{get{return nativeMenuOpen||activeMenu!=null&&activeMenu.IsOpen;}}
+    internal void CheckHoverHealth(){
         FinishStalledRoll(RollSeconds);
+        if(blocked&&!MenuOpen){activeMenu=null;HoverMenu(false);}
+    }
+    internal void NormalizeAfterWake(){
+        CancelBand();
+        if(!MenuOpen){activeMenu=null;blocked=false;}
+        manualClose=false;CancelHoverClose();
+        ReleaseHandoff();StopRoll();
+        if(Composing)EndComposition();
+        if(CacheMode!=null)ReleasePane();
+        board.Compositor.Forget(this);
+        Opacity=1;Clip=null;
+        // An interrupted upward close still has the expanded pane's origin.
+        if(Hover&&(!expanded||!IsMouseOver))Expand(false);
+        else{
+            Height=Folded?Box.HeaderHeight:b.H;
+            TitleLayout();Canvas.SetTop(this,ScreenTop-board.Bounds.Y);UpdateMaterial();
+        }
+        InvalidateVisual();
+    }
+    internal void RecoverHover(bool? hit=null){
         if(!Hover||head==null||blocked||board.Moving||IsMouseCaptureWithin)return;
         bool over=hit??IsMouseOver;
         if(!over)manualClose=false;
@@ -54,7 +76,8 @@ partial class GroupView {
             leave=new DispatcherTimer(DispatcherPriority.Input);
             leave.Tick+=delegate{
                 leave.Stop();
-                if(IsLoaded&&board.CurrentHoverTarget()!=this&&ReadyToClose(true))CloseHover();
+                GroupView target;
+                if(IsLoaded&&board.TryCurrentHoverTarget(out target)&&target!=this&&ReadyToClose(true))CloseHover();
             };
         }
         leave.Interval=TimeSpan.FromMilliseconds(CloseMs);

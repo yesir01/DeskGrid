@@ -101,7 +101,12 @@ partial class Board:Window {
             Area.Apply(Handle);
         };
         InitSurface();
-        Closed+=delegate{if(repaint!=null)repaint.Stop();foreach(var view in Layer.Children.OfType<GroupView>())view.Retire();Compositor.Dispose();};
+        Closed+=delegate{
+            StopWakeRecovery();
+            if(repaint!=null)repaint.Stop();
+            foreach(var view in Layer.Children.OfType<GroupView>())view.Retire();
+            Compositor.Dispose();
+        };
         Activated+=delegate{if(!IsPeek)UI.Later(Lower);};
         ContentRendered+=delegate{
             if(!IsVisible)return;
@@ -151,9 +156,13 @@ partial class Board:Window {
         Position();
     }
     [DllImport("user32.dll")] static extern bool ValidateRect(IntPtr hwnd,IntPtr rect);
+    [DllImport("user32.dll")] static extern bool GetUpdateRect(IntPtr hwnd,out DesktopArea.Edges rect,bool erase);
     [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr hwnd,IntPtr rect,bool erase);
+    [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr hwnd,ref DesktopArea.Edges rect,bool erase);
     DispatcherTimer repaint;
     int paintStart,paintCount,merged;
+    DesktopArea.Edges mergedRect;
+    bool hasMergedRect,mergeFull;
     internal static bool PaintBurst(int now,ref int start,ref int count){
         if(count==0||unchecked((uint)(now-start))>=60){start=now;count=0;}
         return ++count>=5;
@@ -163,15 +172,29 @@ partial class Board:Window {
     bool MergePaint(IntPtr hwnd){
         bool burst=PaintBurst(Environment.TickCount,ref paintStart,ref paintCount);
         if(!burst&&(repaint==null||!repaint.IsEnabled))return false;
+        DesktopArea.Edges dirty;
+        bool valid=GetUpdateRect(hwnd,out dirty,false)&&dirty.R>dirty.L&&dirty.B>dirty.T;
         if(!ValidateRect(hwnd,IntPtr.Zero))return false;
+        if(!valid)mergeFull=true;
+        else if(!hasMergedRect){mergedRect=dirty;hasMergedRect=true;}
+        else{
+            mergedRect.L=Math.Min(mergedRect.L,dirty.L);
+            mergedRect.T=Math.Min(mergedRect.T,dirty.T);
+            mergedRect.R=Math.Max(mergedRect.R,dirty.R);
+            mergedRect.B=Math.Max(mergedRect.B,dirty.B);
+        }
         merged++;
         if(repaint==null){
             repaint=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(64)};
             repaint.Tick+=delegate{
                 repaint.Stop();paintCount=0;
                 int n=merged;merged=0;
+                bool full=mergeFull,hasRect=hasMergedRect;
+                var rect=mergedRect;
+                hasMergedRect=mergeFull=false;mergedRect=new DesktopArea.Edges();
                 if(!IsVisible||App.Closing||HwndSource.FromHwnd(Handle)==null)return;
-                InvalidateRect(Handle,IntPtr.Zero,false);
+                if(!full&&hasRect)InvalidateRect(Handle,ref rect,false);
+                else InvalidateRect(Handle,IntPtr.Zero,false);
                 Journal.RateWarn("paint.merge",5000,"Board","合并密集重绘 "+n+" 次");
             };
         }
@@ -181,6 +204,7 @@ partial class Board:Window {
     internal void RecoverSurface(){
         if(repaint!=null)repaint.Stop();
         paintCount=0;merged=0;
+        hasMergedRect=mergeFull=false;mergedRect=new DesktopArea.Edges();
         foreach(var view in Layer.Children.OfType<GroupView>().ToList())view.ResetSurface();
         Compositor.Dispose();
         Layer.InvalidateVisual();
@@ -222,6 +246,74 @@ partial class Board:Window {
         if(msg==0x112&&(wp.ToInt64()&0xfff0)==0xf020&&!IsPeek){handled=true;UI.Later(Lower);}
         return IntPtr.Zero;
     }
+    int wakeGeneration;
+    DispatcherTimer wakeReview;
+    internal void StopWakeRecovery(){
+        Interlocked.Increment(ref wakeGeneration);
+        if(wakeReview!=null)wakeReview.Stop();
+    }
+    internal void OnDisplayOff(){
+        StopWakeRecovery();
+        App.ScheduleIdleTrim(true);
+    }
+    internal void ScheduleWakeRecovery(string reason){
+        int generation=Interlocked.Increment(ref wakeGeneration);
+        UI.Later(delegate{
+            if(App.Closing||generation!=Volatile.Read(ref wakeGeneration))return;
+            if(wakeReview!=null)wakeReview.Stop();
+            // Explorer and DWM can recreate their windows after the first
+            // usable display geometry has already been reported.
+            wakeReview=UI.Timer(1200,delegate{
+                wakeReview.Stop();
+                if(generation==Volatile.Read(ref wakeGeneration))RecoverAfterWake(reason,true);
+            });
+            wakeReview.Start();
+            RecoverAfterWake(reason,false);
+        });
+    }
+    static bool TryReadArea(out DesktopArea area){
+        // WM_DISPLAYCHANGE or the maintenance tick may beat the wake pass
+        // to a monitor whose work area is not ready yet.
+        try{area=DesktopArea.Read();}
+        catch(InvalidOperationException ex){
+            area=null;Journal.RateWarn("area.pending",5000,"Board","等待显示器工作区："+ex.Message);return false;
+        }
+        return area.Extent.Width>0&&area.Extent.Height>0;
+    }
+    void RecoverAfterWake(string reason,bool review){
+        if(App.Closing||App.SessionLocked)return;
+        Journal.Info("Board",(review?"唤醒复核：":"唤醒恢复：")+reason);
+        Win.RefreshScale();
+        DesktopArea area;
+        if(!TryReadArea(out area))return;
+        if(Area==null||area.Signature!=Area.Signature){
+            Position(area);
+            if(App.Running)Render();
+            if(App.Settings!=null)App.Settings.Rebuild();
+        }else{
+            DesktopArea.Edges rect;
+            if(Handle!=IntPtr.Zero&&DesktopArea.GetWindowRect(Handle,out rect)&&rect.Rect!=Area.Extent)Area.Apply(Handle);
+            int revision=Frost.Revision;
+            Frost.Recheck();
+            if(revision!=Frost.Revision)
+                foreach(var pane in Layer.Children.OfType<GroupView>())pane.UpdateMaterial();
+        }
+        if(!App.Running||!IsVisible)return;
+        CancelPointer();
+        if(Drawing)Peek(false);
+        CompositionFailed=false;
+        var views=Layer.Children.OfType<GroupView>().ToList();
+        if(!views.Any(v=>v.InTransition||v.HandingOff))Compositor.Dispose();
+        foreach(var view in views)view.NormalizeAfterWake();
+        shellWindow=IntPtr.Zero;refreshShell=DateTime.MinValue;
+        Lower();
+        if(Handle!=IntPtr.Zero)InvalidateRect(Handle,IntPtr.Zero,false);
+        Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(delegate{
+            if(App.Closing||App.SessionLocked||!App.Running||!IsVisible)return;
+            Mouse.Synchronize();
+            ReconcileHover();
+        }));
+    }
     bool forcePosition;
     internal void SchedulePosition(int dpi=0,bool checkDisplay=false){
         // Coalescing must never swallow an explicit wallpaper/DPI reset.
@@ -234,7 +326,8 @@ partial class Board:Window {
             if(App.Closing)return;
             Journal.Count("Board.Reposition");
             Win.RefreshScale(pendingDpi);pendingDpi=0;
-            var area=DesktopArea.Read();
+            DesktopArea area;
+            if(!TryReadArea(out area))return;
             bool checkOnly=!forcePosition;forcePosition=false;
             if(checkOnly&&Area!=null&&Area.Signature==area.Signature){
                 // Explorer broadcasts display changes during logon even when
@@ -275,6 +368,7 @@ partial class Board:Window {
             Mouse.RightButton==MouseButtonState.Released&&Mouse.MiddleButton==MouseButtonState.Released;
     }
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
     internal GroupView HoverTarget(Point local){
         var hit=Layer.InputHitTest(local) as Visual;
         while(hit!=null&&hit!=Layer){
@@ -285,16 +379,39 @@ partial class Board:Window {
         return null;
     }
     internal GroupView CurrentHoverTarget(){
+        GroupView target;
+        TryCurrentHoverTarget(out target);
+        return target;
+    }
+    internal bool TryCurrentHoverTarget(out GroupView target){
+        target=null;
         var cursor=System.Windows.Forms.Cursor.Position;
-        return WindowFromPoint(cursor)==Handle?
-            HoverTarget(Layer.PointFromScreen(new Point(cursor.X,cursor.Y))):null;
+        var hit=WindowFromPoint(cursor);
+        if(hit==IntPtr.Zero||Handle==IntPtr.Zero)return false;
+        var rootWindow=GetAncestor(hit,RootWindow);
+        if(hit!=Handle&&rootWindow!=Handle){
+            uint pid;
+            GetWindowThreadProcessId(hit,out pid);
+            if(pid!=Win.CurrentProcessId||UI.OpenMenuCount!=0)return true;
+            var source=HwndSource.FromHwnd(rootWindow)??HwndSource.FromHwnd(hit);
+            if(source==null||!source.CheckAccess()||source.RootVisual==null)return true;
+            // ToolTip uses its own WPF PopupRoot. Never see through a
+            // settings window, dialog or a popup owned by either one.
+            var window=source.RootVisual as Window;
+            if(window!=null&&window.IsVisible)return true;
+            var owner=GetWindow(rootWindow,4); // GW_OWNER
+            if(owner!=IntPtr.Zero&&owner!=Handle&&Win.IsWindowVisible(owner))return true;
+        }
+        target=HoverTarget(Layer.PointFromScreen(new Point(cursor.X,cursor.Y)));
+        return true;
     }
     void ReconcileHover(){
         // A layered surface reset can lose mouse enter/leave. Check the actual
         // receiving HWND before hit testing, so covered groups stay closed.
         if(!IsVisible||Hidden||Drawing||Mouse.Captured!=null||
            System.Windows.Forms.Control.MouseButtons!=System.Windows.Forms.MouseButtons.None)return;
-        var target=CurrentHoverTarget();
+        GroupView target;
+        if(!TryCurrentHoverTarget(out target))return;
         foreach(var pane in Layer.Children.OfType<GroupView>().ToList())
             pane.RecoverHover(pane==target);
     }
@@ -305,11 +422,14 @@ partial class Board:Window {
         if(PointerStale())UI.Later(delegate{if(PointerStale())CancelPointer();});
         MaintainResidency();
         if(Moving)return;
+        foreach(var pane in Layer.Children.OfType<GroupView>())pane.CheckHoverHealth();
         ReconcileHover();
         if(DateTime.UtcNow>=nextCheck){
             nextCheck=DateTime.UtcNow.AddSeconds(2);
             if(!IsFullscreenAppActive()){
-                var updated=DesktopArea.Read();
+                Win.RefreshScale();
+                DesktopArea updated;
+                if(!TryReadArea(out updated))return;
                 if(updated.Signature!=Area.Signature){
                     Journal.Rate("board.signature",5000,"Board","巡检发现工作区变化 "+Area.Signature+" → "+updated.Signature);
                     SchedulePosition();
@@ -366,8 +486,10 @@ partial class Board:Window {
     public void Refresh(){foreach(GroupView g in Layer.Children.OfType<GroupView>().ToList())g.Refresh();}
     internal string DiagnosticState(){
         var views=Layer.Children.OfType<GroupView>().ToList();
+        var source=Handle==IntPtr.Zero?null:HwndSource.FromHwnd(Handle);
         var sb=new System.Text.StringBuilder();
         sb.Append("桌面窗口 ").Append(Area==null?"?":Area.Extent.Width+"x"+Area.Extent.Height).Append("px 可见=").Append(IsVisible)
+          .Append(" 软件表面=").Append(SoftwareSurface).Append(" 目标渲染=").Append(source==null||source.CompositionTarget==null?"无":source.CompositionTarget.RenderMode.ToString())
           .Append(" 快速查看=").Append(IsPeek).Append(" 拖动=").Append(Moving).Append(" 调整尺寸=").Append(Sizing!=null)
           .Append(" 捕获=").Append(Mouse.Captured==null?"无":Mouse.Captured.GetType().Name)
           .Append(" 层元素=").Append(Layer.Children.Count).Append(" 分组视图=").Append(views.Count);

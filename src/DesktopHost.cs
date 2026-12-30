@@ -105,7 +105,7 @@ partial class Board {
         }
     }
     readonly IdlePeriod idleMemory=new IdlePeriod();
-    [DllImport("psapi.dll",SetLastError=true)]static extern bool EmptyWorkingSet(IntPtr process);
+    [DllImport("psapi.dll",SetLastError=true)]internal static extern bool EmptyWorkingSet(IntPtr process);
     [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr hwnd,int key,out int value,int size);
     [DllImport("gdi32.dll")]static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
     [DllImport("gdi32.dll")]static extern int CombineRgn(IntPtr dst,IntPtr a,IntPtr b,int mode);
@@ -151,7 +151,7 @@ partial class Board {
     }
     bool CoveredAndIdle(){
         if(!IsVisible||IsPeek||Moving||Drawing||Sizing!=null||IsMouseCaptureWithin||
-            App.Copies!=0||App.Closing||App.SessionLocked||App.ReadingInitial||Area==null)
+            App.Copies!=0||App.Closing||App.SessionLocked||App.ReadingInitial||Area==null||UI.OpenMenuCount!=0)
             return IdleStatus("桌格操作中");
         if(App.Settings!=null&&App.Settings.IsVisible&&App.Settings.WindowState!=System.Windows.WindowState.Minimized)
             return IdleStatus("设置可见");
@@ -159,7 +159,7 @@ partial class Board {
         if(w==IntPtr.Zero||w==Handle)return IdleStatus("桌面活动中");
         foreach(var child in Layer.Children){
             var view=child as GroupView;
-            if(view!=null&&(view.InTransition||view.HandingOff||view.HoverOpen))return IdleStatus("分组活动中");
+            if(view!=null&&(view.InTransition||view.HandingOff||view.HoverOpen||view.MenuOpen))return IdleStatus("分组活动中");
         }
         // A covered WPF window may retain MouseOver until the next mouse move.
         // Verify the foreground bounds directly before walking the Z order.
@@ -215,7 +215,7 @@ partial class Board {
         }catch(Exception ex){Journal.Error("Memory.Startup",ex);}
     }
     bool reclaimQueued;
-    long observedRoll;
+    long observedRoll,lastTrimCommit;
     void MaintainResidency(){
         if(Program.Test)return;
         if(Program.Login&&startup.Pending&&startup.Due(!App.ReadingInitial&&!App.Icons.Loading&&!geometryPending,StartupBusy()))
@@ -230,30 +230,27 @@ partial class Board {
         Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(delegate{
             reclaimQueued=false;
             if(generation!=idleMemory.Generation)return;
-            if(roll!=LastRoll||!CoveredAndIdle()||!App.Running){idleMemory.Reset();return;}
-            idleMemory.RetryLater();
-            try{
-                using(var process=System.Diagnostics.Process.GetCurrentProcess()){
-                    long before=process.WorkingSet64>>20;
-                    if(before<160)return;
-                    if(!EmptyWorkingSet(process.Handle)){
-                        Journal.Warn("Memory","空闲工作集回收失败 "+Marshal.GetLastWin32Error());return;
-                    }
-                    idleMemory.Completed(now);
-                    foreach(var view in Layer.Children.OfType<GroupView>())view.InvalidateVisual();
-                    Journal.Info("Memory","桌面持续被遮挡，已请求回收驻留页，原工作集 "+before+"MB");
-                    var sample=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(3)};
-                    sample.Tick+=delegate{
-                        sample.Stop();
-                        if(!App.Running||!CoveredAndIdle()||LastRoll!=roll)return;
-                        try{
-                            using(var p=System.Diagnostics.Process.GetCurrentProcess())
-                                Journal.Info("Memory","回收并预热后工作集 "+(p.WorkingSet64>>20)+"MB，私有提交 "+(p.PrivateMemorySize64>>20)+"MB");
-                        }catch(Exception ex){Journal.Error("Memory.Sample",ex);}
-                    };
-                    sample.Start();
+            if(roll!=LastRoll||!App.Running||!CoveredAndIdle()||!App.CanTrim()){idleMemory.Reset();return;}
+            Frost.ReleaseScratch();
+            Compositor.Dispose();
+            long commit,working;
+            if(!Win.TryReadProcessMemory(out commit,out working)){idleMemory.RetryLater();return;}
+            bool collect=commit-lastTrimCommit>(48L<<20);
+            // Sample the working set after any pending finalizers. The quiet
+            // interval can end while they run, even without a new foreground HWND.
+            reclaimQueued=App.TryTrimMemory(collect,bytes=>bytes>=(115L<<20)&&
+                generation==idleMemory.Generation&&roll==LastRoll&&App.Running&&CoveredAndIdle(),delegate(bool trimmed){
+                reclaimQueued=false;
+                if(generation!=idleMemory.Generation||roll!=LastRoll)return;
+                long after,resident;
+                if((collect||trimmed)&&Win.TryReadProcessMemory(out after,out resident)){
+                    lastTrimCommit=after;
+                    Journal.Info("Memory","遮挡回收后工作集 "+(resident>>20)+"MB，私有提交 "+(after>>20)+"MB");
                 }
-            }catch(Exception ex){Journal.Error("Memory.Idle",ex);}
+                if(trimmed)idleMemory.Completed(now);
+                else idleMemory.RetryLater();
+            });
+            if(!reclaimQueued)idleMemory.RetryLater();
         }));
     }
     static IntPtr FindShell(){
@@ -263,9 +260,36 @@ partial class Board {
         string cls=Win.Class(shell);
         return cls=="WorkerW"||cls=="Progman"?shell:IntPtr.Zero;
     }
+    internal static bool IsWindowAbove(IntPtr upper,IntPtr lower){
+        if(upper==IntPtr.Zero||lower==IntPtr.Zero||upper==lower)return false;
+        IntPtr cur=lower;
+        for(int i=0;i<512;i++){
+            cur=GetWindow(cur,Prev);
+            if(cur==IntPtr.Zero)return false;
+            if(cur==upper)return true;
+        }
+        return false;
+    }
+    static bool VisibleApplication(IntPtr window){
+        if(!Win.IsWindowVisible(window)||Win.IsIconic(window)||(Win.GetWindowLong(window,-20)&TopmostStyle)!=0)return false;
+        string cls=Win.Class(window);
+        if(cls=="Progman"||cls=="WorkerW"||cls=="Shell_TrayWnd"||cls=="Shell_SecondaryTrayWnd")return false;
+        int cloaked;
+        // If DWM cannot classify a window, keep the board behind it.
+        return DwmGetWindowAttribute(window,14,out cloaked,4)!=0||cloaked==0;
+    }
+    bool CanRaiseAboveShell(){
+        IntPtr cur=shellWindow;
+        for(int i=0;i<512;i++){
+            cur=GetWindow(cur,Prev);
+            if(cur==IntPtr.Zero)return IsWindow(shellWindow);
+            if(cur==Handle||VisibleApplication(cur))return false;
+        }
+        return false;
+    }
     void MaintainDesktop(bool force){
         if(placing||IsPeek||App.Closing||!App.Running||App.SessionLocked||Handle==IntPtr.Zero||!IsVisible)return;
-        if(!force&&IsFullscreenAppActive())return;
+        if(!force&&IsFullscreenAppActive()&&IsWindowAbove(Handle,shellWindow))return;
         if(Win.IsIconic(Handle)||!Win.IsWindowVisible(Handle)){
             Win.ShowWindowAsync(Handle,Win.IsIconic(Handle)?4:8);
             return;
@@ -289,25 +313,21 @@ partial class Board {
         IntPtr before=GetWindow(shellWindow,Prev),active=Win.GetForegroundWindow();
         bool changed=previousWindow!=before||active!=foreground;
         previousWindow=before;foreground=active;
-        if(before==Handle||!force&&!changed)return;
-        if(before!=IntPtr.Zero&&(Win.GetWindowLong(before,-20)&TopmostStyle)!=0)
-            before=IntPtr.Zero;
+        bool aboveShell=IsWindowAbove(Handle,shellWindow);
+        if(before==Handle||(!force&&!changed&&aboveShell))return;
         placing=true;
         try{
-            // Some shell-adjacent windows cannot be used as insertion
-            // points. Check placement and try the next neighbour only if
-            // Windows left the board in its previous position.
-            for(int attempt=0;attempt<6;attempt++){
-                if(before==Handle)return;
-                var old=GetWindow(Handle,Prev);
-                if(old==before&&before!=IntPtr.Zero)return;
-                if(Win.SetWindowPos(Handle,before,0,0,0,0,PositionOnly)&&
-                    (before==IntPtr.Zero||GetWindow(Handle,Prev)!=old||GetWindow(shellWindow,Prev)==Handle))return;
-                if(before==IntPtr.Zero)break;
+            // A changed predecessor alone does not prove the shell is below
+            // us. Try adjacent anchors without ever crossing an application.
+            for(int attempt=0;attempt<6&&before!=IntPtr.Zero;attempt++){
+                if(before==Handle||(Win.GetWindowLong(before,-20)&TopmostStyle)!=0)break;
+                Win.SetWindowPos(Handle,before,0,0,0,0,PositionOnly);
+                if(IsWindowAbove(Handle,shellWindow))return;
+                if(VisibleApplication(before))break;
                 before=GetWindow(before,Prev);
-                if(before==IntPtr.Zero||(Win.GetWindowLong(before,-20)&TopmostStyle)!=0)break;
             }
-            previousWindow=Handle;
+            if(!IsWindowAbove(Handle,shellWindow)&&CanRaiseAboveShell())
+                Win.SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,PositionOnly);
         }finally{placing=false;}
     }
 }

@@ -3,11 +3,9 @@ using System.Diagnostics;
 using System.Threading;
 using System.Windows.Threading;
 using System.Windows.Interop;
-using System.Runtime.InteropServices;
 
 namespace DeskGrid {
 sealed class RenderGuard : IDisposable {
-    [DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr p,uint flags);
     readonly Timer timer;
     readonly Dispatcher ui;
     readonly Hub hub;
@@ -48,45 +46,46 @@ sealed class RenderGuard : IDisposable {
     void Sample(object unused){
         if(stopped||Interlocked.Exchange(ref busy,1)!=0)return;
         try{
-            using(var p=Process.GetCurrentProcess()){
-                long mb=p.PrivateMemorySize64>>20;
-                uint gdi=GetGuiResources(p.Handle,0);
-                var board=hub.Desk;
-                if(Interlocked.Exchange(ref resetHistory,0)!=0)history.Clear();
-                bool settling=!temporary&&Settling(Volatile.Read(ref restoredAt),Stopwatch.GetTimestamp(),Stopwatch.Frequency);
-                bool rising=history.Record(board,mb,gdi);
-                if(settling)rising=false;
-                bool fault=Interlocked.Exchange(ref exceptionPending,0)!=0;
-                bool begin=board!=null&&!tracking&&(fault||rising||Excess(mb,gdi)||(!settling&&history.Jump()));
+            long priv,working;
+            if(!Win.TryReadProcessMemory(out priv,out working))return;
+            long mb=priv>>20;
+            uint gdi=Win.GetGuiResources(Win.CurrentProcessHandle,0);
+            var board=hub.Desk;
+            if(Interlocked.Exchange(ref resetHistory,0)!=0)history.Clear();
+            bool settling=!temporary&&Settling(Volatile.Read(ref restoredAt),Stopwatch.GetTimestamp(),Stopwatch.Frequency);
+            bool rising=history.Record(board,mb,gdi);
+            if(settling)rising=false;
+            bool fault=Interlocked.Exchange(ref exceptionPending,0)!=0;
+            bool begin=board!=null&&!tracking&&(fault||rising||Excess(mb,gdi)||(!settling&&history.Jump()));
+            if(begin){
+                EnsureId();tracking=true;
+                step=0;started=Environment.TickCount;peak=mb;
+            }
+            // Schedule protection before any formatting, disk I/O or range scan.
+            Observe(mb,gdi,rising);
+            if(board!=null&&tracking){
+                peak=Math.Max(peak,mb);
+                uint age=unchecked((uint)(Environment.TickCount-started));
                 if(begin){
-                    EnsureId();tracking=true;
-                    step=0;started=Environment.TickCount;peak=mb;
-                }
-                // Schedule protection before any formatting, disk I/O or range scan.
-                Observe(mb,gdi,rising);
-                if(board!=null&&tracking){
-                    peak=Math.Max(peak,mb);
-                    uint age=unchecked((uint)(Environment.TickCount-started));
-                    if(begin){
+                    using(var p=Process.GetCurrentProcess())
                         Journal.Warn("Incident",incident+" 开始 版本="+Program.ReleaseVersion+" PID="+p.Id+" 触发="+
                             (fault?"渲染异常":rising?"GDI与私有提交同步增长":Excess(mb,gdi)?"高提交":"短时突增")+
-                            " 工作集MiB="+(p.WorkingSet64>>20)+" 句柄="+p.HandleCount+" 线程="+p.Threads.Count);
-                        history.Report(board.SurfaceMiB,incident);
-                        SurfaceHistory.Describe(board.SurfaceMiB,incident);
-                        Journal.CaptureIncident(incident);
-                        Journal.Flush(100);
-                    }
-                    if(fault||step<4&&age>=Followup[step]){
-                        string id=incident;
-                        Journal.Warn("Incident",id+" 跟踪 +"+age+"ms 私有MiB="+mb+" 峰值MiB="+peak+
-                            " 托管MiB="+(GC.GetTotalMemory(false)>>20)+" GDI="+gdi+" 可用提交MiB="+Journal.AvailableCommit()+
-                            " 窗口临时软件渲染="+temporary+" UI保护待执行="+(Volatile.Read(ref pending)!=0)+" 异常="+fault);
-                        if(step<4&&age>=Followup[step]){
-                            if(step==1||step==3){SurfaceHistory.Describe(board.SurfaceMiB,id);Journal.CaptureIncident(id);}
-                            if(++step==4){
-                                Journal.Warn("Incident",id+" 结束 "+(mb>=1024?"提交仍高":temporary?"提交回落，等待恢复渲染":"提交低于1GiB")+" 峰值MiB="+peak);
-                                tracking=false;Interlocked.Exchange(ref incident,null);
-                            }
+                            " 工作集MiB="+(working>>20)+" 句柄="+p.HandleCount+" 线程="+p.Threads.Count);
+                    history.Report(board.SurfaceMiB,incident);
+                    SurfaceHistory.Describe(board.SurfaceMiB,incident);
+                    Journal.CaptureIncident(incident);
+                    Journal.Flush(100);
+                }
+                if(fault||step<4&&age>=Followup[step]){
+                    string id=incident;
+                    Journal.Warn("Incident",id+" 跟踪 +"+age+"ms 私有MiB="+mb+" 峰值MiB="+peak+
+                        " 托管MiB="+(GC.GetTotalMemory(false)>>20)+" GDI="+gdi+" 可用提交MiB="+Journal.AvailableCommit()+
+                        " 窗口临时软件渲染="+temporary+" UI保护待执行="+(Volatile.Read(ref pending)!=0)+" 异常="+fault);
+                    if(step<4&&age>=Followup[step]){
+                        if(step==1||step==3){SurfaceHistory.Describe(board.SurfaceMiB,id);Journal.CaptureIncident(id);}
+                        if(++step==4){
+                            Journal.Warn("Incident",id+" 结束 "+(mb>=1024?"提交仍高":temporary?"提交回落，等待恢复渲染":"提交低于1GiB")+" 峰值MiB="+peak);
+                            tracking=false;Interlocked.Exchange(ref incident,null);
                         }
                     }
                 }
@@ -120,6 +119,7 @@ sealed class RenderGuard : IDisposable {
                        Stopwatch.GetTimestamp()-hub.Desk.LastRoll<Stopwatch.Frequency)return;
                     // Do not recreate the layered GPU surface while another
                     // DeskGrid window is still causing desktop invalidations.
+                    if(UI.OpenMenuCount>0)return;
                     foreach(System.Windows.Window window in System.Windows.Application.Current.Windows)
                         if(window!=hub.Desk&&window.IsVisible)return;
                     var source=HwndSource.FromHwnd(hub.Desk.Handle);

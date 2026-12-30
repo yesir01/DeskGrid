@@ -54,7 +54,11 @@ class Center:Window {
                 layout.Background=UI.Paint("#EFF3FF",.60);
             }
         };
-        Closed+=delegate{app.Settings=null;if(!app.Running&&!Program.Test&&!app.Closing)app.Quit();};
+        Closed+=delegate{
+            app.Settings=null;
+            if(!app.Running&&!Program.Test&&!app.Closing)app.Quit();
+            else app.ScheduleIdleTrim(false);
+        };
         PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(e.Key==Key.Escape)Close();};
         Go(initial);
     }

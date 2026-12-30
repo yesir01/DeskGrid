@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -20,7 +21,7 @@ using System.Reflection;
 [assembly:AssemblyInformationalVersion(DeskGrid.Program.ReleaseVersion)]
 namespace DeskGrid {
 static class Program {
-    internal const string ReleaseVersion="2.5.3";
+    internal const string ReleaseVersion="2.5.4";
     internal static bool Test,Login,SoftwareOnly;
     internal static bool SignalSettings(bool login){return !login;}
     [STAThread] static int Main(string[] args){
@@ -69,6 +70,7 @@ static class Program {
                 h=new Hub();
                 UI.Theme();
                 Journal.Snapshot=h.DiagnosticState;
+                Journal.IsSessionQuiet=()=>h!=null&&h.SessionLocked;
                 app.SessionEnding+=delegate(object o,SessionEndingCancelEventArgs e){Journal.Info("App","系统会话结束："+e.ReasonSessionEnding);h.EndSession();};
                 app.Exit+=delegate(object o,ExitEventArgs e){h.Cleanup();Journal.Stop("程序退出，代码 "+e.ApplicationExitCode);};
                 using(var guard=new RenderGuard(h)){
@@ -153,7 +155,10 @@ partial class Hub {
     internal readonly ReleaseCheck Releases=new ReleaseCheck();
     public IconBank Icons=new IconBank();
     public EventWaitHandle Signal,PauseSignal,SetupSignal;
-    public bool Running,Closing,SessionLocked;
+    public bool Running;
+    public volatile bool Closing,SessionLocked;
+    bool displayOff,allTargetsWatched;
+    int lockedTicks,interactiveChecks;
     internal bool ReadingInitial;
     int watchQueued;
     DateTime retryUntil;
@@ -164,8 +169,11 @@ partial class Hub {
     public string[] Roots={Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)};
     public List<FileSystemWatcher> Watches=new List<FileSystemWatcher>();
     Forms.NotifyIcon tray;
-    DispatcherTimer save,refresh,tick;
+    DispatcherTimer save,refresh,tick,idleTrim;
     HwndSource messages;
+    static readonly Guid ConsoleDisplay=new Guid("6fe69556-704a-47a0-8f24-c28d936fda47");
+    static readonly Guid SessionDisplay=new Guid("02731015-4510-4526-99e6-e5a17ebd1aea");
+    IntPtr consoleNotification,sessionNotification;
     bool busy,rerun,autoKnown,autoEnabled,scanFailed;
     internal bool DirectEnabled{get{return Win.CanKeep(Win.DirectDesktop,autoEnabled,true,Running&&Status=="");}}
     public void UpdateLogin(){
@@ -182,12 +190,65 @@ partial class Hub {
         }
         Cleanup();
     }
-    internal static void CompactMemory(){
-        Journal.Info("Memory","整理托管内存（LOH 压缩 + 完整 GC），当前托管堆 "+(GC.GetTotalMemory(false)>>20)+"MB");
-        try{
-            System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(2,GCCollectionMode.Optimized,false);
-        }catch{}
+    bool trimRequested;
+    int trimming;
+    internal void ScheduleIdleTrim(bool trimWorkingSet){
+        if(Program.Test||Closing)return;
+        trimRequested|=trimWorkingSet;
+        if(idleTrim==null)idleTrim=UI.Timer(1800,TrimIdle);
+        idleTrim.Again();
+    }
+    internal bool CanTrim(){
+        if(Closing||ReadingInitial||Copies!=0||UI.OpenMenuCount!=0||System.Windows.Input.Mouse.Captured!=null)return false;
+        foreach(Window window in Application.Current.Windows)
+            if(window!=Desk&&window.IsVisible)return false;
+        return Desk==null||(!Desk.Moving&&!Desk.Drawing&&Desk.Sizing==null&&!Desk.IsPeek&&
+            !Desk.Layer.Children.OfType<GroupView>().Any(v=>v.InTransition||v.HandingOff||v.MenuOpen));
+    }
+    void TrimIdle(){
+        idleTrim.Stop();
+        bool requested=trimRequested;trimRequested=false;
+        if(Closing||requested&&!SessionLocked&&!displayOff)return;
+        if(!CanTrim()){
+            // An open window schedules its own trim on close.
+            if(Settings==null&&UI.OpenMenuCount==0&&Desk!=null&&
+                Desk.Layer.Children.OfType<GroupView>().Any(v=>v.InTransition||v.HandingOff))ScheduleIdleTrim(requested);
+            return;
+        }
+        Frost.ReleaseScratch();
+        if((SessionLocked||displayOff)&&Desk!=null)Desk.Compositor.Dispose();
+        Icons.TrimExpired();
+        Func<long,bool> stillCold=null;
+        if(requested)stillCold=working=>SessionLocked||displayOff;
+        if(!TryTrimMemory(true,stillCold,null))ScheduleIdleTrim(requested);
+    }
+    // WPF finalizers may themselves need the dispatcher. Only the worker
+    // waits, then asks the UI to revalidate activity before evicting pages.
+    internal bool TryTrimMemory(bool collect,Func<long,bool> mayEvict,Action<bool> completed){
+        if(Closing||Program.Test||Interlocked.CompareExchange(ref trimming,1,0)!=0)return false;
+        var dispatcher=Application.Current.Dispatcher;
+        Task.Run(delegate{
+            bool trimmed=false;
+            try{
+                if(collect){
+                    GC.Collect(2,GCCollectionMode.Optimized,false);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2,GCCollectionMode.Optimized,false);
+                }
+                if(Closing||mayEvict==null)return;
+                long commit,working;
+                if(!Win.TryReadProcessMemory(out commit,out working))return;
+                if(!dispatcher.Invoke(()=>CanTrim()&&mayEvict(working),DispatcherPriority.Background)||Closing)return;
+                trimmed=Board.EmptyWorkingSet(Win.CurrentProcessHandle);
+                if(trimmed)Journal.Info("Memory","已请求回收空闲驻留页，原工作集 "+(working>>20)+"MB，私有提交 "+(commit>>20)+"MB");
+                else Journal.Warn("Memory","空闲工作集回收失败 "+Marshal.GetLastWin32Error());
+            }catch(Exception ex){if(!Closing)Journal.Error("Memory.Idle",ex);}
+            finally{
+                Interlocked.Exchange(ref trimming,0);
+                if(completed!=null&&!Closing)UI.Later(()=>completed(trimmed));
+            }
+        });
+        return true;
     }
     int counter,wallpaperRevision;
     DateTime day;
@@ -212,9 +273,13 @@ partial class Hub {
         else PauseSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\DeskGrid.Pause.v1");
         if(!Program.Test)SetupSignal=new EventWaitHandle(false,EventResetMode.AutoReset,SetupBridge.Channel(Win.Exe));
         messages=new HwndSource(new HwndSourceParameters("DeskGrid hotkeys"){Width=0,Height=0,WindowStyle=0,ParentWindow=new IntPtr(-3)});
+        UI.UseSoftwareRender(messages);
         messages.AddHook(Handle);
+        consoleNotification=RegisterDisplay(ConsoleDisplay);
+        sessionNotification=RegisterDisplay(SessionDisplay);
         SystemEvents.DisplaySettingsChanged+=ScreenChanged;
         SystemEvents.SessionSwitch+=SessionSwitched;
+        SystemEvents.PowerModeChanged+=PowerChanged;
         ReadingInitial=true;
         ObserveScan(initial);
         tick.Start();
@@ -297,21 +362,53 @@ partial class Hub {
         Running=false;StopIconWait();LoginFrame.Close();Desk.Hide();Desk.Peek(false);Win.NativeIcons(false);Hotkeys();
         if(Settings!=null)Settings.Rebuild();
     }
+    IntPtr RegisterDisplay(Guid setting){
+        var token=Win.RegisterPowerSettingNotification(messages.Handle,ref setting,0);
+        if(token==IntPtr.Zero)Journal.Warn("Power","未能注册屏幕状态通知 "+setting+"，错误 "+Marshal.GetLastWin32Error());
+        return token;
+    }
+    void PowerChanged(object sender,PowerModeChangedEventArgs e){
+        if(e.Mode==PowerModes.Resume)RequestWakeRecovery("系统休眠恢复");
+    }
+    internal void RequestWakeRecovery(string reason){
+        if(Closing||Desk==null)return;
+        Journal.Info("Power","请求唤醒恢复："+reason);
+        Desk.ScheduleWakeRecovery(reason);
+    }
+    void DisplayStateChanged(IntPtr data){
+        // POWERBROADCAST_SETTING has a 16-byte GUID, DWORD byte count,
+        // then inline data at byte 20 (no pointer-sized padding on x64).
+        if(data==IntPtr.Zero||Marshal.ReadInt32(data,16)<1)return;
+        var setting=(Guid)Marshal.PtrToStructure(data,typeof(Guid));
+        if(setting!=ConsoleDisplay&&setting!=SessionDisplay)return;
+        byte value=Marshal.ReadByte(data,20);
+        if(value==0&&!displayOff){
+            displayOff=true;
+            Journal.Info("Power","屏幕关闭");
+            UI.Later(delegate{if(!Closing&&displayOff&&Desk!=null)Desk.OnDisplayOff();});
+        }else if(value==1||displayOff&&value==2){
+            displayOff=false;
+            if(SessionLocked&&Win.IsInteractiveDesktopActive()){
+                SessionLocked=false;
+                Journal.Info("Session","亮屏时检测到交互桌面，解除残留锁屏状态");
+            }
+            RequestWakeRecovery("屏幕点亮");
+        }
+    }
     public void SessionSwitched(object sender,SessionSwitchEventArgs args){
         Journal.Info("Session","会话切换："+args.Reason);
         if(Closing)return;
         if(args.Reason==SessionSwitchReason.SessionLock){
-            SessionLocked=true;
-            UI.Later(delegate{if(!Closing){Material.Reset();Icons.ClearCache();}});
+            lockedTicks=interactiveChecks=0;SessionLocked=true;
+            UI.Later(delegate{if(SessionLocked)ScheduleIdleTrim(true);});
         }else if(args.Reason==SessionSwitchReason.SessionUnlock||
                  args.Reason==SessionSwitchReason.RemoteConnect||
-                 args.Reason==SessionSwitchReason.RemoteDisconnect){
+                 args.Reason==SessionSwitchReason.RemoteDisconnect||
+                 args.Reason==SessionSwitchReason.ConsoleConnect||
+                 args.Reason==SessionSwitchReason.SessionLogon||
+                 (int)args.Reason==15){ // WTS_SESSION_DESKTOP_READY
             SessionLocked=false;
-            UI.Later(delegate{
-                if(Closing)return;
-                Material.Reset();CompactMemory();
-                Desk.SchedulePosition();
-            });
+            RequestWakeRecovery("会话恢复 "+args.Reason);
         }
     }
     public void ScreenChanged(object sender,EventArgs args){
@@ -328,7 +425,17 @@ partial class Hub {
         }
         if(PauseSignal!=null&&PauseSignal.WaitOne(0)){Pause();Show(0);}
         if(Signal!=null&&Signal.WaitOne(0))Show(0);
-        if(!Running||SessionLocked||WaitingForIcons)return;
+        if(SessionLocked){
+            if(++lockedTicks%8==0){
+                interactiveChecks=Win.IsInteractiveDesktopActive()?interactiveChecks+1:0;
+                if(interactiveChecks>=2){
+                    SessionLocked=false;
+                    RequestWakeRecovery("检测到交互桌面已恢复");
+                }
+            }
+            return;
+        }
+        if(!Running||WaitingForIcons)return;
         Desk.Maintain();
         if(DateTime.UtcNow<retryUntil){
             if(Status==""&&!Win.ManagingIcons)SyncNativeIcons();
@@ -345,7 +452,7 @@ partial class Hub {
             }catch(Exception ex){Program.Log(ex);}
             if(counter%100==0)UpdateLogin();
             SyncNativeIcons();
-            if(Watches.Count==0||counter%100==0)Scan();
+            if(counter%(Watches.Count==0||!allTargetsWatched?100:500)==0)Scan();
         }
     }
     public void Save(){
@@ -378,16 +485,29 @@ partial class Hub {
     void StopWatch(){foreach(var w in Watches)w.Dispose();Watches.Clear();}
     public void Watch(){
         StopWatch();
+        allTargetsWatched=true;
         var paths=Roots.Concat(S.Groups.SelectMany(b=>b.Tabs).Select(t=>t.Folder)).Concat(Desk.Folders.Values)
           .Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase);
-        foreach(string path in paths.Take(64)){
+        foreach(string path in paths){
+            FileSystemWatcher w=null;
             try{
                 if(path.StartsWith(@"\\")||!Directory.Exists(path))continue;
-                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite};
+                if(Watches.Count==64){allTargetsWatched=false;break;}
+                w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite};
                 w.Changed+=OnChange;w.Created+=OnChange;w.Deleted+=OnChange;w.Renamed+=OnRename;
-                w.Error+=delegate{UI.Later(delegate{if(!Closing){Watch();refresh.Again();}});};
+                w.Error+=delegate{
+                    UI.Later(delegate{
+                        if(Closing||!Watches.Contains(w))return;
+                        allTargetsWatched=false;
+                        Watch();refresh.Again();
+                    });
+                };
                 w.EnableRaisingEvents=true;Watches.Add(w);
-            }catch(Exception ex){Program.Log(ex);}
+            }catch(Exception ex){
+                allTargetsWatched=false;
+                if(w!=null)w.Dispose();
+                Program.Log(ex);
+            }
         }
     }
     void OnChange(object sender,FileSystemEventArgs e){
@@ -616,6 +736,11 @@ partial class Hub {
         }
     }
     internal IntPtr Handle(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled){
+        if(msg==0x0218&&!Closing){ // WM_POWERBROADCAST
+            long code=w.ToInt64();
+            if(code==0x0012||code==0x0007)RequestWakeRecovery("电源恢复 0x"+code.ToString("X"));
+            else if(code==0x8013)DisplayStateChanged(l);
+        }
         if(msg==0x312&&Running){
             handled=true;
             switch(w.ToInt64()-130){
@@ -633,10 +758,14 @@ partial class Hub {
     public void Quit(){if(Copies>0){UI.Error("正在处理文件，请在操作完成后退出。");return;}Journal.Info("App","用户退出");Cleanup();Application.Current.Shutdown();}
     public void Cleanup(){
         if(Closing)return;Closing=true;tick.Stop();refresh.Stop();Icons.Stop();
+        if(idleTrim!=null)idleTrim.Stop();
+        if(Desk!=null)Desk.StopWakeRecovery();
         StopIconWait();LoginFrame.Close();
         if(Desk!=null&&Desk.IsVisible)Desk.Hide();
         Win.NativeIcons(false);
         if(save.IsEnabled)Flush();StopWatch();
+        if(consoleNotification!=IntPtr.Zero)Win.UnregisterPowerSettingNotification(consoleNotification);
+        if(sessionNotification!=IntPtr.Zero)Win.UnregisterPowerSettingNotification(sessionNotification);
         if(messages!=null){Running=false;Hotkeys();messages.Dispose();messages=null;}
         if(SetupSignal!=null)SetupSignal.Dispose();
         if(PauseSignal!=null)PauseSignal.Dispose();
@@ -645,6 +774,7 @@ partial class Hub {
         }
         SystemEvents.DisplaySettingsChanged-=ScreenChanged;
         SystemEvents.SessionSwitch-=SessionSwitched;
+        SystemEvents.PowerModeChanged-=PowerChanged;
     }
 }
 }

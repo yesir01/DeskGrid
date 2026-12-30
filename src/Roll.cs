@@ -236,9 +236,6 @@ partial class GroupView {
         };
         timer.Start();
     }
-    void CacheTitle(){
-        if(Hover&&Folded&&!board.UsingSoftware&&Width*Height*Win.Scale*Win.Scale<=150000&&board.Layer.Children.Count<=12)CachePane();
-    }
     void CachePane(){
         if(board.SoftwareSurface||!CacheFits(Width,Height)){ReleasePane();return;}
         if(CacheMode==null){
